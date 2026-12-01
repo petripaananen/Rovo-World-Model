@@ -2940,7 +2940,7 @@
       let pessimisticDays;
       if (pertLabel) {
         const parts = pertLabel.slice(5).split("-").map((v) => Number(v.trim()));
-        if (parts.length === 3 && parts.every((n) => Number.isFinite(n) && n > 0)) {
+        if (parts.length === 3 && parts.every((n) => Number.isFinite(n) && n > 0) && parts[0] <= parts[1] && parts[1] <= parts[2]) {
           optimisticDays = parts[0];
           mostLikelyDays = parts[1];
           pessimisticDays = parts[2];
@@ -3908,12 +3908,35 @@
         cumulativeProbability: Number(Math.min(1, cumulativeCount / iterations).toFixed(3))
       });
     }
+    const totalNodesCount = orderedNodes.length;
     const doneCount = orderedNodes.filter((n2) => n2.status.toLowerCase() === "done").length;
     const inProgressCount = orderedNodes.filter(
       (n2) => n2.status.toLowerCase() === "in progress"
     ).length;
     const blockedCount = orderedNodes.filter((n2) => n2.status.toLowerCase() === "blocked").length;
-    const todoCount = Math.max(0, orderedNodes.length - doneCount - inProgressCount - blockedCount);
+    const todoCount = Math.max(0, totalNodesCount - doneCount - inProgressCount - blockedCount);
+    const s2Done = Math.min(
+      totalNodesCount,
+      doneCount > 0 ? Math.max(1, Math.floor(doneCount * 0.35)) : 0
+    );
+    const s2InProg = Math.min(
+      Math.max(0, totalNodesCount - s2Done),
+      totalNodesCount > 0 ? Math.min(3, Math.max(1, inProgressCount)) : 0
+    );
+    const s2Todo = Math.max(0, totalNodesCount - s2Done - s2InProg);
+    const s1Done = Math.min(
+      totalNodesCount,
+      doneCount > 0 ? Math.max(Math.min(2, doneCount), Math.floor(doneCount * 0.75)) : 0
+    );
+    const s1InProg = Math.min(
+      Math.max(0, totalNodesCount - s1Done),
+      Math.max(inProgressCount, totalNodesCount - s1Done > 0 ? Math.min(2, totalNodesCount - s1Done) : 0)
+    );
+    const s1Blocked = Math.min(
+      Math.max(0, totalNodesCount - s1Done - s1InProg),
+      Math.min(1, blockedCount)
+    );
+    const s1Todo = Math.max(0, totalNodesCount - s1Done - s1InProg - s1Blocked);
     const timeMachineEpochs = [
       {
         epochId: "sprint-minus-2",
@@ -3921,10 +3944,10 @@
         dayOffset: -28,
         date: addCalendarDays(graph.referenceDate, -28),
         mode: "past",
-        completedCount: Math.max(1, Math.floor(doneCount * 0.35)),
-        inProgressCount: 3,
+        completedCount: s2Done,
+        inProgressCount: s2InProg,
         blockedCount: 0,
-        todoCount: orderedNodes.length - Math.max(1, Math.floor(doneCount * 0.35)) - 3,
+        todoCount: s2Todo,
         projectedP85Date: addCalendarDays(graph.referenceDate, Math.ceil(p85Days - 4)),
         confidenceScore: 88,
         narrative: "Initial DAG topology established. Foundation specs and schema contracts underway with zero cross-team blocks."
@@ -3935,13 +3958,10 @@
         dayOffset: -14,
         date: addCalendarDays(graph.referenceDate, -14),
         mode: "past",
-        completedCount: Math.max(2, Math.floor(doneCount * 0.75)),
-        inProgressCount: Math.max(2, inProgressCount),
-        blockedCount: Math.min(1, blockedCount),
-        todoCount: Math.max(
-          0,
-          orderedNodes.length - Math.max(2, Math.floor(doneCount * 0.75)) - Math.max(2, inProgressCount) - Math.min(1, blockedCount)
-        ),
+        completedCount: s1Done,
+        inProgressCount: s1InProg,
+        blockedCount: s1Blocked,
+        todoCount: s1Todo,
         projectedP85Date: addCalendarDays(graph.referenceDate, Math.ceil(p85Days - 2)),
         confidenceScore: 81,
         narrative: "Cross-team handoffs activated between Core Engine and Cloud Infra; variance increased on integration bridges."

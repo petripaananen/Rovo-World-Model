@@ -1706,4 +1706,85 @@ describe('Project World Model (PWM) — Causal DAG & Monte Carlo Simulator', () 
     assert.ok(cockpitSrc.includes("from '@forge/bridge'"));
     assert.ok(code.includes('@forge/bridge'), 'Expected bundled @forge/bridge in app.js');
   });
+
+  it('SELF-VERIFICATION: enforces bounded non-negative timeMachineEpochs, finite outputs on malformed backlogs, and valid self-verification skill YAML', () => {
+    const graphs = [
+      buildDAGFromJiraIssues('EMP', []),
+      buildDAGFromJiraIssues('ONE', [
+        {
+          id: '1',
+          key: 'ONE-1',
+          fields: { summary: '', status: { name: 'To Do' }, customfield_10016: 0 },
+        },
+      ]),
+      buildDAGFromJiraIssues('DONE', [
+        { id: '1', key: 'DONE-1', fields: { summary: 'A', status: { name: 'Done' }, customfield_10016: 5 } },
+        { id: '2', key: 'DONE-2', fields: { summary: 'B', status: { name: 'Done' }, customfield_10016: 3 } },
+      ]),
+      buildDAGFromJiraIssues('WRD', [
+        {
+          id: '1',
+          key: 'WRD-1',
+          fields: {
+            summary: 'Weird',
+            status: { name: 'Blocked' },
+            customfield_10016: -5,
+            duedate: 'invalid',
+            resolutiondate: 'invalid',
+            labels: ['estimate:0d', 'pert:10-5-2', 'lag:NaN', 'risk:9-0'],
+          },
+        },
+        {
+          id: '2',
+          key: 'WRD-2',
+          fields: {
+            summary: 'Weird 2',
+            status: { name: 'In Progress' },
+            timetracking: { remainingEstimateSeconds: -100, timeSpentSeconds: -50 },
+            issuelinks: [
+              { type: { name: 'Blocks', outward: 'blocks' }, outwardIssue: { key: 'WRD-1' } },
+            ],
+          },
+        },
+      ]),
+    ];
+
+    // Inverted pert:10-5-2 must be ignored
+    assert.equal(graphs[3].nodes[0].optimisticDays, undefined);
+
+    for (const g of graphs) {
+      const sim = runMonteCarloSimulation(g, { iterations: 150 });
+      for (const ep of sim.timeMachineEpochs) {
+        assert.ok(ep.completedCount >= 0 && ep.inProgressCount >= 0 && ep.blockedCount >= 0 && ep.todoCount >= 0);
+        assert.equal(
+          ep.completedCount + ep.inProgressCount + ep.blockedCount + ep.todoCount,
+          g.nodes.length,
+          `Epoch ${ep.epochId} counts must sum to node count (${g.nodes.length})`
+        );
+      }
+      const iv = runIntervention(g, g.nodes[0]?.key ?? 'MISSING-1', Number.NaN, {
+        iterations: 150,
+        addDeveloper: true,
+        decoupleBlockingEdges: true,
+        trimScope: true,
+        assigneeOverrides: {
+          Unassigned: {
+            assignee: 'Unassigned',
+            unavailableDays: Number.POSITIVE_INFINITY,
+            reassignBottleneck: true,
+            serializeParallelWork: true,
+            pairOnTopBlocker: true,
+          },
+        },
+      });
+      assert.ok(Number.isFinite(iv.p50Days) && Number.isFinite(iv.p85Days) && Number.isFinite(iv.p95Days));
+    }
+
+    const skillPath = path.resolve(__dirname, '../../../.agents/skills/self-verification/SKILL.md');
+    const skillText = fs.readFileSync(skillPath, 'utf8');
+    assert.ok(skillText.startsWith('---\nname: self-verification') || skillText.startsWith('---\r\nname: self-verification'));
+    assert.ok(skillText.includes('./scripts/verify.mjs'));
+    const verifyScriptPath = path.resolve(__dirname, '../../../.agents/skills/self-verification/scripts/verify.mjs');
+    assert.ok(fs.existsSync(verifyScriptPath), 'self-verification/scripts/verify.mjs must exist');
+  });
 });

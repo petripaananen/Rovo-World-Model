@@ -745,7 +745,12 @@ export function buildDAGFromJiraIssues(
         .slice(5)
         .split('-')
         .map((v) => Number(v.trim()));
-      if (parts.length === 3 && parts.every((n) => Number.isFinite(n) && n > 0)) {
+      if (
+        parts.length === 3 &&
+        parts.every((n) => Number.isFinite(n) && n > 0) &&
+        parts[0] <= parts[1] &&
+        parts[1] <= parts[2]
+      ) {
         optimisticDays = parts[0];
         mostLikelyDays = parts[1];
         pessimisticDays = parts[2];

@@ -74,15 +74,15 @@ To ship with confidence, engineering teams need a **Causal Project World Model (
 | :--- | :--- |
 | [`manifest.yml`](./manifest.yml) | Atlassian Forge app manifest (`nodejs22.x`, `jira:projectPage`, `rovo:agent`, `rovo:skill`, `rovo:mcp`, `action`, `webtrigger`, least-privilege scopes) |
 | [`src/index.ts`](./src/index.ts) | Main Forge entrypoint exporting `uiResolverHandler`, Rovo action handlers, and `mcpWebtriggerHandler` |
-| [`src/engine/`](./src/engine) | Zero-dependency causal DAG builder (`dag.ts`), CRN Monte Carlo simulator (`simulator.ts`), types (`types.ts`), and 32 unit/regression tests ([`engine.test.ts`](./src/engine/__tests__/engine.test.ts)) |
+| [`src/engine/`](./src/engine) | Zero-dependency causal DAG builder (`dag.ts`), CRN Monte Carlo simulator (`simulator.ts`), types (`types.ts`), and 39 unit/regression tests ([`engine.test.ts`](./src/engine/__tests__/engine.test.ts)) |
 | [`src/twg/`](./src/twg) | Jira REST + Teamwork Graph GraphQL extractor (`graphFetcher.ts`, `parseTeamworkGraphEdges`) and synthetic/live seeder (`syntheticSeeder.ts`) |
 | [`src/rovo/`](./src/rovo) | Rovo action handlers (`actions.ts`: `simulateDelayImpact`, `analyzeCriticalPath`, `seedDemoScenario`) with `cloudId` propagation |
-| [`src/mcp/`](./src/mcp) | JSON-RPC 2.0 MCP webtrigger server (`server.ts`) and tool schema definitions |
+| [`src/mcp/`](./src/mcp) | JSON-RPC 2.0 MCP webtrigger server (`server.ts`) and browser-safe tool schema manifest (`manifest.ts`) |
 | [`skills/`](./skills) | Forge `rovo:skill` playbooks (`causal-recovery-advisor`, `critical-path-executive-brief`) |
-| [`static/ui/`](./static/ui) | Zero-dependency TypeScript Custom UI cockpit (`cockpit.ts`, `components/`, `styles.css`, `build.mjs`) |
+| [`static/ui/`](./static/ui) | TypeScript Custom UI cockpit (`cockpit.ts`, `components/`, `styles.css`, `build.mjs`) bundled via `esbuild` with official `@forge/bridge` |
 | [`static/icons/`](./static/icons) | Self-contained SVG avatar for `Rovo-World-Model Agent` |
 | [`ROVO_TEST_PROMPTS.md`](./ROVO_TEST_PROMPTS.md) | 5 ready-to-use natural language prompts for Jira Rovo Chat demos |
-| [`.agents/skills/`](./.agents/skills) | Workspace development skills (`forge-release-gate`, `rovo-mcp-contract-check`) |
+| [`.agents/skills/`](./.agents/skills) | Workspace development skills (`forge-release-gate`, `rovo-mcp-contract-check`, `self-verification`) |
 
 ---
 
@@ -154,7 +154,7 @@ npm install
 # 2. Typecheck root TypeScript + bundle Custom UI (static/ui/build/)
 npm run build
 
-# 3. Run unit & regression test suite (32 tests)
+# 3. Run unit & regression test suite (39 tests)
 npm test
 
 # 4. Lint Forge manifest and Rovo skills
