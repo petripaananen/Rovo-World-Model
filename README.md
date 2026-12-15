@@ -7,7 +7,7 @@
   1. **Best Agents — Rovo / Assignable Agents** (`rovo:agent` with custom SVG icon, 2 reusable `rovo:skill` playbooks, and 3 `action` tools)
   2. **Best App with Atlassian MCP** (native Forge `rovo:mcp` server + JSON-RPC 2.0 `webtrigger` endpoint `mcp-world-model-endpoint`)
   3. **Best Apps with Teamwork Graph Integration** (Townsquare Goals & Confluence ADRs via `requestGraph` + Jira Teams & Issue Links)
-  4. **Best Marketplace Published App** (Zero external server dependencies; 100% native Atlassian Forge `nodejs22.x`, least-privilege scopes)
+  4. **Best Marketplace Published App** (Submitted to Atlassian Marketplace as **World Model for Jira & Rovo** — review ticket [`ECOHELP-198045`](https://ecosystem.atlassian.net/browse/ECOHELP-198045); 100% native Atlassian Forge `nodejs22.x`, least-privilege scopes)
 
 ---
 
@@ -124,11 +124,16 @@ Write operations (`pwm_seed_demo_scenario` with `populateJiraIssues: true`) requ
 - **Strict User-Scoped Jira Access:** Custom UI and Rovo actions execute strictly via `api.asUser()` with zero `api.asApp()` escalation fallback on `401`/`403` errors, enforcing Jira project permissions per user.
 - **Authenticated MCP Webtrigger & Strict CORS:** `mcp-world-model-endpoint` requires `Authorization: Bearer <token>` (auto-provisioned in Forge encrypted secret storage and verified via `crypto.timingSafeEqual`), omits wildcard CORS, and disables GET tool execution.
 - **Input Safety & Zero External Servers:** Jira project keys are validated against `/^[A-Z][A-Z0-9_]*$/`, TWG Cypher results are project-scoped, UI text/colors/dates are sanitized, and zero external servers, databases, or manual API keys are required.
+- **Privacy Policy & Marketplace Submission:** See [`PRIVACY.md`](./PRIVACY.md) and the active Atlassian Marketplace review ticket [`ECOHELP-198045`](https://ecosystem.atlassian.net/browse/ECOHELP-198045) (*World Model for Jira & Rovo*).
 - **License:** MIT ([`package.json`](./package.json)).
 
 ---
 
 ## 7. Judge Quick-Start Instructions (< 2 Minutes)
+
+> **Prerequisites & Installation:** Requires an Atlassian Cloud **Jira** site with **Rovo** and **Teamwork Graph API** enabled. Install the unlicensed Codegeist evaluation build onto **Jira** using the installation link below (identical codebase to our Marketplace-submitted listing **World Model for Jira & Rovo**, review ticket [`ECOHELP-198045`](https://ecosystem.atlassian.net/browse/ECOHELP-198045)):
+>
+> **[Install World Model for Jira (Codegeist) onto Jira Cloud](https://developer.atlassian.com/console/install/4b9a2a4b-1144-45b8-8476-bd3471817776?signature=AYABeCYiJOjVmWScgncvLPyPqnEAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBGUxBh2iUIFaVfiZ%2Bd%2FJA3AAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJON3LTXVCWsxdiTvQIBEIA7dznQPchuK18QqzsZngdW5VQCY53XoERYJmRtBraibplEGmKYbBPQp%2B1%2FF5UMmDWOzVyNommncJYR4OUAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFVfKGaI9M2Xl2xuKheZgElAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMEyI%2FI0ox3qroeDPSAgEQgDscbTXPHRxei%2B7Na57iW5JBoKJpFgCIf90xf7Y0XPsiHTvUr%2BJcSLABWhHe8c8CgIVMhonOq2MaYmT4ywAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEARDhRKGuaAzpSAx59rg%2BLWkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAy4iRBu3Uxast%2BNqjECARCAO0Pzhc25eTTCIB9tghyzqm3rz6mCc%2FzDdyop0fAgD3OYxFxHLkhej1YGB9ouCo%2BhS2nrLDZzAakxGmrAAgAAAAAMAAAQAAAAAAAAAAAAAAAAAJjAiD7p7s12nt%2FF7YvTv7b%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADLNAnz%2BG%2Fl%2FFcxnY1bYANX89nM9rVK6Gn3H6cDJP2357bHNB9Lx1Bv9n7%2BAWVkQnhJSdTd91ODcECPmeKcHa%2F8hRfM%3D&product=jira)**
 
 1. **Open any Jira Project** and click **Rovo-World-Model** in the left project sidebar (or switch live projects from the header dropdown and click **`↻ Sync Jira Project`**).
 2. **Zero-Config Ready:** Live Jira issues, sub-tasks, assignees, estimates, and dependency links load automatically. If a test project has `0` issues, click **`+ Add Sample Issues`** in the header to populate linked sample Jira tickets directly in that project (while an 18-node Project Chronos snapshot renders immediately in the meantime).
