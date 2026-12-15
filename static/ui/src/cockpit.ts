@@ -405,11 +405,62 @@ function swapPanels(sourcePanel: DraggablePanelId, targetPanel: DraggablePanelId
   renderCockpit();
 }
 
+function captureFocusSelector(): string | null {
+  const active = document.activeElement as HTMLElement | null;
+  const root = document.getElementById('app-root');
+  if (!active || !root || !root.contains(active)) return null;
+
+  if (active.id) {
+    return `#${active.id}`;
+  }
+  const attrPriority = [
+    'data-tab',
+    'data-sim-mode',
+    'data-preset-delay',
+    'data-preset-pto',
+    'data-epoch-idx',
+    'data-select-assignee',
+    'data-node-key',
+    'data-drag-panel',
+    'data-select-node',
+    'data-focus-pin',
+    'data-focus-person',
+    'data-action',
+  ];
+  for (const attr of attrPriority) {
+    const val = active.getAttribute(attr);
+    if (val !== null) {
+      const escapedVal = val.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      return `[${attr}="${escapedVal}"]`;
+    }
+  }
+  return null;
+}
+
+function restoreFocusSelector(selector: string | null, prevScrollY: number): void {
+  if (selector) {
+    try {
+      const target = document.querySelector<HTMLElement>(selector);
+      if (target && typeof target.focus === 'function') {
+        target.focus({ preventScroll: true });
+      }
+    } catch {
+      // Ignore invalid selector edge cases
+    }
+  }
+  if (typeof window.scrollTo === 'function' && Math.abs(window.scrollY - prevScrollY) > 4) {
+    window.scrollTo(0, prevScrollY);
+  }
+}
+
 export function renderCockpit(
   activeSliderId?: 'delay-slider-input' | 'person-pto-slider-input' | 'time-machine-range'
 ): void {
   const root = document.getElementById('app-root');
   if (!root) return;
+
+  const prevFocusSelector = activeSliderId ? null : captureFocusSelector();
+  const prevScrollY = typeof window !== 'undefined' ? window.scrollY : 0;
 
   const dagViewport = document.getElementById('dag-viewport-container');
   const prevDagScrollLeft = dagViewport?.scrollLeft ?? 0;
@@ -478,6 +529,7 @@ export function renderCockpit(
     assigneeOverrides: state.assigneeOverrides,
     activeRightTab: state.activeRightTab,
     copiedPromptNotice: state.copiedPromptNotice,
+    scrubberDayOffset: state.scrubberDayOffset,
   });
 
   const headerMount = document.getElementById('header-mount');
@@ -625,6 +677,7 @@ export function renderCockpit(
   }
 
   attachCockpitEventListeners();
+  restoreFocusSelector(prevFocusSelector, prevScrollY);
 }
 
 async function loadJiraProjectGraph(projectKey?: string): Promise<void> {
@@ -714,6 +767,7 @@ function attachCockpitEventListeners(
       if (nextKey) {
         switchSelectedIssue(nextKey);
         state.simulatorMode = 'issue';
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
         scrollDagToSelectedNode(true);
@@ -721,129 +775,161 @@ function attachCockpitEventListeners(
     });
   }
 
+  const showNodeHoverCard = (el: SVGGElement): void => {
+    if (!hoverCard) return;
+    const rawHover = el.getAttribute('data-node-hover');
+    if (!rawHover) return;
+    try {
+      const info = JSON.parse(rawHover) as {
+        key: string;
+        summary: string;
+        team: string;
+        assignee: string;
+        status: string;
+        estimateDays: number;
+        sigma: number;
+        pertMean?: number;
+        pertSigma?: number;
+        completionStepPct?: number;
+        subtaskLabel?: string;
+        totalFloatDays?: number;
+        isStageGate?: boolean;
+        goalName: string;
+        p85Date: string;
+        rippleShift: number;
+        criticalityPct: number;
+        blockedByKeys?: string[];
+        blocksKeys?: string[];
+        adr: string;
+      };
+
+      const blockedByStr =
+        info.blockedByKeys && info.blockedByKeys.length > 0
+          ? info.blockedByKeys.join(', ')
+          : 'None';
+      const blocksStr =
+        info.blocksKeys && info.blocksKeys.length > 0
+          ? info.blocksKeys.join(', ')
+          : 'None';
+
+      const shiftLine =
+        info.rippleShift > 0
+          ? `<strong class="text-danger">+${info.rippleShift.toFixed(1)}d downstream slip</strong>`
+          : info.rippleShift < 0
+            ? `<strong class="text-success">${info.rippleShift.toFixed(1)}d faster</strong>`
+            : `<span class="text-muted">On Baseline Schedule</span>`;
+
+      const floatDays = info.totalFloatDays ?? 0;
+      const floatBadge =
+        floatDays < 0
+          ? `<strong class="text-danger">${floatDays.toFixed(1)}d (Super-Critical)</strong>`
+          : floatDays === 0
+            ? `<strong class="text-warning">0.0d (Critical Path)</strong>`
+            : `<strong class="text-success">+${floatDays.toFixed(1)}d Slack</strong>`;
+
+      const stepPct = info.completionStepPct ?? 0;
+      const stepLabel =
+        info.subtaskLabel ??
+        (stepPct === 75
+          ? '75% (Awaiting Handoff)'
+          : stepPct === 100
+            ? '100% (Accepted)'
+            : `${stepPct}%`);
+
+      hoverCard.innerHTML = `
+        <div class="hover-card-header">
+          <span class="hover-card-key">${escapeHtmlText(info.key)}${info.isStageGate ? ' · STAGE GATE' : ''}</span>
+          <span class="jira-lozenge jira-lozenge-todo">${escapeHtmlText(info.status.toUpperCase())}</span>
+        </div>
+        <div class="hover-card-title">${escapeHtmlText(info.summary)}</div>
+        <div class="hover-card-meta">
+          <div><span>Assignee:</span> <strong>${escapeHtmlText(info.assignee)}</strong></div>
+          <div><span>Overall Progress:</span> <strong>${escapeHtmlText(stepLabel)}</strong></div>
+          <div><span>Projected Finish:</span> <strong>${escapeHtmlText(info.p85Date)}</strong></div>
+          <div><span>Deadline Float:</span> ${floatBadge}</div>
+          <div><span>Schedule Impact:</span> ${shiftLine}</div>
+          <div><span>Blocked by:</span> <strong>${escapeHtmlText(blockedByStr)}</strong></div>
+          <div><span>Blocks:</span> <strong>${escapeHtmlText(blocksStr)}</strong></div>
+          <div><span>Linked Goal:</span> <strong>${escapeHtmlText(info.goalName)}</strong></div>
+        </div>
+        ${
+          info.adr
+            ? `<div class="hover-card-adr">📄 ${escapeHtmlText(info.adr)}</div>`
+            : ''
+        }
+        <div class="hover-card-math">
+          📐 <code>Expected: ${(info.pertMean ?? info.estimateDays).toFixed(1)}d (±${(info.pertSigma ?? info.sigma).toFixed(1)}d) | Critical Path Risk: ${info.criticalityPct}%</code>
+        </div>
+        <div class="hover-card-tip">Click or press Enter to select &amp; simulate</div>
+      `;
+      hoverCard.classList.add('is-visible');
+    } catch {
+      // Ignore parse issues
+    }
+  };
+
+  const hideNodeHoverCard = (): void => {
+    if (hoverCard) {
+      hoverCard.classList.remove('is-visible');
+    }
+  };
+
+  const selectDagNode = (key: string, shiftKey = false): void => {
+    switchSelectedIssue(key, shiftKey);
+    state.simulatorMode = 'issue';
+    state.statusBanner = null;
+    recomputeSimulation();
+    renderCockpit();
+  };
+
   document.querySelectorAll<SVGGElement>('.dag-node-group').forEach((el) => {
     el.addEventListener('click', (event: MouseEvent) => {
       const key = el.getAttribute('data-node-key');
       if (key) {
-        switchSelectedIssue(key, event.shiftKey);
-        state.simulatorMode = 'issue';
-        recomputeSimulation();
-        renderCockpit();
+        selectDagNode(key, event.shiftKey);
       }
     });
 
-    el.addEventListener('mouseenter', () => {
-      if (!hoverCard) return;
-      const rawHover = el.getAttribute('data-node-hover');
-      if (!rawHover) return;
-      try {
-        const info = JSON.parse(rawHover) as {
-          key: string;
-          summary: string;
-          team: string;
-          assignee: string;
-          status: string;
-          estimateDays: number;
-          sigma: number;
-          pertMean?: number;
-          pertSigma?: number;
-          completionStepPct?: number;
-          subtaskLabel?: string;
-          totalFloatDays?: number;
-          isStageGate?: boolean;
-          goalName: string;
-          p85Date: string;
-          rippleShift: number;
-          criticalityPct: number;
-          blockedByKeys?: string[];
-          blocksKeys?: string[];
-          adr: string;
-        };
-
-        const blockedByStr =
-          info.blockedByKeys && info.blockedByKeys.length > 0
-            ? info.blockedByKeys.join(', ')
-            : 'None';
-        const blocksStr =
-          info.blocksKeys && info.blocksKeys.length > 0
-            ? info.blocksKeys.join(', ')
-            : 'None';
-
-        const shiftLine =
-          info.rippleShift > 0
-            ? `<strong class="text-danger">+${info.rippleShift.toFixed(1)}d downstream slip</strong>`
-            : info.rippleShift < 0
-              ? `<strong class="text-success">${info.rippleShift.toFixed(1)}d faster</strong>`
-              : `<span class="text-muted">On Baseline Schedule</span>`;
-
-        const floatDays = info.totalFloatDays ?? 0;
-        const floatBadge =
-          floatDays < 0
-            ? `<strong class="text-danger">${floatDays.toFixed(1)}d (Super-Critical)</strong>`
-            : floatDays === 0
-              ? `<strong class="text-warning">0.0d (Critical Path)</strong>`
-              : `<strong class="text-success">+${floatDays.toFixed(1)}d Slack</strong>`;
-
-        const stepPct = info.completionStepPct ?? 0;
-        const stepLabel =
-          info.subtaskLabel ??
-          (stepPct === 75
-            ? '75% (Awaiting Handoff)'
-            : stepPct === 100
-              ? '100% (Accepted)'
-              : `${stepPct}%`);
-
-        hoverCard.innerHTML = `
-          <div class="hover-card-header">
-            <span class="hover-card-key">${escapeHtmlText(info.key)}${info.isStageGate ? ' · STAGE GATE' : ''}</span>
-            <span class="jira-lozenge jira-lozenge-todo">${escapeHtmlText(info.status.toUpperCase())}</span>
-          </div>
-          <div class="hover-card-title">${escapeHtmlText(info.summary)}</div>
-          <div class="hover-card-meta">
-            <div><span>Assignee:</span> <strong>${escapeHtmlText(info.assignee)}</strong></div>
-            <div><span>Overall Progress:</span> <strong>${escapeHtmlText(stepLabel)}</strong></div>
-            <div><span>Projected Finish:</span> <strong>${escapeHtmlText(info.p85Date)}</strong></div>
-            <div><span>Deadline Float:</span> ${floatBadge}</div>
-            <div><span>Schedule Impact:</span> ${shiftLine}</div>
-            <div><span>Blocked by:</span> <strong>${escapeHtmlText(blockedByStr)}</strong></div>
-            <div><span>Blocks:</span> <strong>${escapeHtmlText(blocksStr)}</strong></div>
-            <div><span>Linked Goal:</span> <strong>${escapeHtmlText(info.goalName)}</strong></div>
-          </div>
-          ${
-            info.adr
-              ? `<div class="hover-card-adr">📄 ${escapeHtmlText(info.adr)}</div>`
-              : ''
-          }
-          <div class="hover-card-math">
-            📐 <code>Expected: ${(info.pertMean ?? info.estimateDays).toFixed(1)}d (±${(info.pertSigma ?? info.sigma).toFixed(1)}d) | Critical Path Risk: ${info.criticalityPct}%</code>
-          </div>
-          <div class="hover-card-tip">Click issue card to select &amp; simulate</div>
-        `;
-        hoverCard.classList.add('is-visible');
-      } catch {
-        // Ignore parse issues
+    el.addEventListener('keydown', (event: KeyboardEvent) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        const key = el.getAttribute('data-node-key');
+        if (key) {
+          selectDagNode(key, event.shiftKey);
+        }
       }
     });
 
-    el.addEventListener('mouseleave', () => {
-      if (hoverCard) {
-        hoverCard.classList.remove('is-visible');
-      }
-    });
+    el.addEventListener('mouseenter', () => showNodeHoverCard(el));
+    el.addEventListener('focus', () => showNodeHoverCard(el));
+    el.addEventListener('mouseleave', hideNodeHoverCard);
+    el.addEventListener('blur', hideNodeHoverCard);
   });
 
   // Stack chips & right panel sections updated dynamically even during slider drag
   document.querySelectorAll<HTMLElement>('[data-focus-pin]').forEach((chip) => {
-    chip.addEventListener('click', (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-unpin-node]')) return;
+    const activatePinChip = () => {
       const key = chip.getAttribute('data-focus-pin');
       if (key) {
         switchSelectedIssue(key);
         state.simulatorMode = 'issue';
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
         scrollDagToSelectedNode(true);
+      }
+    };
+    chip.addEventListener('click', (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-unpin-node]')) return;
+      activatePinChip();
+    });
+    chip.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('[data-unpin-node]')) return;
+        e.preventDefault();
+        activatePinChip();
       }
     });
   });
@@ -861,6 +947,7 @@ function attachCockpitEventListeners(
           state.trimScope = false;
         }
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
       }
@@ -868,14 +955,26 @@ function attachCockpitEventListeners(
   });
 
   document.querySelectorAll<HTMLElement>('[data-focus-person]').forEach((chip) => {
-    chip.addEventListener('click', (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-clear-person]')) return;
+    const activatePersonChip = () => {
       const name = chip.getAttribute('data-focus-person');
       if (name) {
         state.selectedAssignee = name;
         state.simulatorMode = 'person';
+        state.statusBanner = null;
         renderCockpit();
+      }
+    };
+    chip.addEventListener('click', (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-clear-person]')) return;
+      activatePersonChip();
+    });
+    chip.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('[data-clear-person]')) return;
+        e.preventDefault();
+        activatePersonChip();
       }
     });
   });
@@ -887,6 +986,7 @@ function attachCockpitEventListeners(
       if (name && state.assigneeOverrides[name]) {
         delete state.assigneeOverrides[name];
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
       }
@@ -903,6 +1003,7 @@ function attachCockpitEventListeners(
       state.decoupleBlockingEdges = false;
       state.trimScope = false;
       state.copiedPromptNotice = false;
+      state.statusBanner = null;
       recomputeSimulation();
       renderCockpit();
     });
@@ -974,14 +1075,40 @@ function attachCockpitEventListeners(
 
   // 14. Clickable rows in Cascade / Bottlenecks list
   document.querySelectorAll<HTMLElement>('[data-select-node]').forEach((row) => {
-    row.addEventListener('click', () => {
+    const activateRow = () => {
       const key = row.getAttribute('data-select-node');
       if (key) {
         switchSelectedIssue(key);
         state.simulatorMode = 'issue';
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
         scrollDagToSelectedNode(true);
+      }
+    };
+    row.addEventListener('click', activateRow);
+    row.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        activateRow();
+      }
+    });
+  });
+
+  // Accessible Info Popover click/tap toggle
+  document.querySelectorAll<HTMLButtonElement>('.info-tooltip-wrap .info-badge').forEach((badge) => {
+    badge.addEventListener('click', (e: MouseEvent) => {
+      e.stopPropagation();
+      const wrap = badge.closest<HTMLElement>('.info-tooltip-wrap');
+      if (!wrap) return;
+      const willOpen = !wrap.classList.contains('is-open');
+      document.querySelectorAll<HTMLElement>('.info-tooltip-wrap.is-open').forEach((openEl) => {
+        openEl.classList.remove('is-open');
+        openEl.querySelector<HTMLButtonElement>('.info-badge')?.setAttribute('aria-expanded', 'false');
+      });
+      if (willOpen) {
+        wrap.classList.add('is-open');
+        badge.setAttribute('aria-expanded', 'true');
       }
     });
   });
@@ -1001,6 +1128,7 @@ function attachCockpitEventListeners(
         };
       }
       state.copiedPromptNotice = false;
+      state.statusBanner = null;
       recomputeSimulation();
       renderCockpit();
     });
@@ -1016,6 +1144,7 @@ function attachCockpitEventListeners(
         const nextMode = btn.getAttribute('data-sim-mode') as 'issue' | 'person';
         if (nextMode && nextMode !== state.simulatorMode) {
           state.simulatorMode = nextMode;
+          state.statusBanner = null;
           if (nextMode === 'person' && !state.selectedAssignee) {
             state.selectedAssignee = pickDefaultAssignee(state.graph);
           }
@@ -1033,6 +1162,7 @@ function attachCockpitEventListeners(
         state.delayDays = Number(delaySlider.value);
         syncCurrentNodeToPinIfPinned();
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit('delay-slider-input');
       });
@@ -1048,6 +1178,7 @@ function attachCockpitEventListeners(
         state.delayDays = Number(btn.getAttribute('data-preset-delay') ?? 0);
         syncCurrentNodeToPinIfPinned();
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
       });
@@ -1060,6 +1191,7 @@ function attachCockpitEventListeners(
         state.addDeveloper = !state.addDeveloper;
         syncCurrentNodeToPinIfPinned();
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
       });
@@ -1072,6 +1204,7 @@ function attachCockpitEventListeners(
         state.decoupleBlockingEdges = !state.decoupleBlockingEdges;
         syncCurrentNodeToPinIfPinned();
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
       });
@@ -1084,6 +1217,7 @@ function attachCockpitEventListeners(
         state.trimScope = !state.trimScope;
         syncCurrentNodeToPinIfPinned();
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
       });
@@ -1096,6 +1230,7 @@ function attachCockpitEventListeners(
         if (name) {
           state.selectedAssignee = name;
           state.copiedPromptNotice = false;
+          state.statusBanner = null;
           renderCockpit();
         }
       });
@@ -1109,6 +1244,7 @@ function attachCockpitEventListeners(
         const pOv = getOrCreateAssigneeOverride(state.selectedAssignee);
         pOv.unavailableDays = Number(ptoSlider.value);
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit('person-pto-slider-input');
       });
@@ -1122,6 +1258,7 @@ function attachCockpitEventListeners(
         const pOv = getOrCreateAssigneeOverride(state.selectedAssignee);
         pOv.unavailableDays = Number(btn.getAttribute('data-preset-pto') ?? 0);
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
       });
@@ -1133,6 +1270,7 @@ function attachCockpitEventListeners(
         const pOv = getOrCreateAssigneeOverride(state.selectedAssignee);
         pOv.reassignBottleneck = !pOv.reassignBottleneck;
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
       });
@@ -1144,6 +1282,7 @@ function attachCockpitEventListeners(
         const pOv = getOrCreateAssigneeOverride(state.selectedAssignee);
         pOv.serializeParallelWork = !pOv.serializeParallelWork;
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
       });
@@ -1155,6 +1294,7 @@ function attachCockpitEventListeners(
         const pOv = getOrCreateAssigneeOverride(state.selectedAssignee);
         pOv.pairOnTopBlocker = !pOv.pairOnTopBlocker;
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
       });
@@ -1167,6 +1307,7 @@ function attachCockpitEventListeners(
       btn.addEventListener('click', () => {
         const idx = Number(btn.getAttribute('data-epoch-idx') ?? 2);
         state.selectedEpochIndex = idx;
+        state.statusBanner = null;
         const ep = state.activeSim.timeMachineEpochs[idx];
         if (ep) {
           state.scrubberDayOffset = ep.dayOffset;
@@ -1183,6 +1324,7 @@ function attachCockpitEventListeners(
       tmSlider.addEventListener('input', () => {
         const val = Number(tmSlider.value);
         state.scrubberDayOffset = val;
+        state.statusBanner = null;
         let bestIdx = 0;
         let bestDist = Infinity;
         state.activeSim.timeMachineEpochs.forEach((ep, idx) => {
@@ -1211,27 +1353,33 @@ function attachCockpitEventListeners(
     });
   }
 
-  // 10. Header Action: Add Sample Issues (`invoke('createRealJiraIssues')`)
+  // 10. Header & Empty-State Action: Add Sample Issues (`invoke('createRealJiraIssues')`)
+  const triggerCreateRealJiraIssues = async (): Promise<void> => {
+    state.statusBanner = `Creating linked issues in Jira project ${state.graph.projectKey} via REST API…`;
+    renderCockpit();
+    const res = await invokeForgeResolver<{
+      seedReport?: { message?: string };
+      graph?: CausalGraph;
+    }>('createRealJiraIssues', { projectKey: state.graph.projectKey });
+    if (res?.graph && res.graph.nodes.length >= 1) {
+      state.graph = res.graph;
+      state.selectedNodeKey = res.graph.nodes[0].key;
+      state.selectedAssignee = pickDefaultAssignee(state.graph);
+      recomputeSimulation();
+    }
+    state.statusBanner =
+      res?.seedReport?.message ??
+      `Synced issues for project ${state.graph.projectKey}.`;
+    renderCockpit();
+  };
+
   const btnCreateIssues = document.getElementById('btn-create-jira-issues');
   if (btnCreateIssues) {
-    btnCreateIssues.addEventListener('click', async () => {
-      state.statusBanner = `Creating linked issues in Jira project ${state.graph.projectKey} via REST API…`;
-      renderCockpit();
-      const res = await invokeForgeResolver<{
-        seedReport?: { message?: string };
-        graph?: CausalGraph;
-      }>('createRealJiraIssues', { projectKey: state.graph.projectKey });
-      if (res?.graph && res.graph.nodes.length >= 1) {
-        state.graph = res.graph;
-        state.selectedNodeKey = res.graph.nodes[0].key;
-        recomputeSimulation();
-      }
-      state.statusBanner =
-        res?.seedReport?.message ??
-        `Synced issues for project ${state.graph.projectKey}.`;
-      renderCockpit();
-    });
+    btnCreateIssues.addEventListener('click', triggerCreateRealJiraIssues);
   }
+  document.querySelectorAll<HTMLButtonElement>('[data-action="seed-empty-jira"]').forEach((btn) => {
+    btn.addEventListener('click', triggerCreateRealJiraIssues);
+  });
 
   // 11. Header Action: Focus Blocker
   const btnBottleneck = document.getElementById('btn-jump-bottleneck');
@@ -1389,8 +1537,25 @@ function attachCockpitEventListeners(
   });
 }
 
-// Global [ and ] keyboard stepping across issues in the Dependency Map (attached once)
+// Close any open info popovers when clicking outside
+document.addEventListener('click', (event: MouseEvent) => {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest('.info-tooltip-wrap')) return;
+  document.querySelectorAll<HTMLElement>('.info-tooltip-wrap.is-open').forEach((openEl) => {
+    openEl.classList.remove('is-open');
+    openEl.querySelector<HTMLButtonElement>('.info-badge')?.setAttribute('aria-expanded', 'false');
+  });
+});
+
+// Global Escape (popovers) + [ and ] keyboard stepping across issues in the Dependency Map (attached once)
 document.addEventListener('keydown', (event: KeyboardEvent) => {
+  if (event.key === 'Escape') {
+    document.querySelectorAll<HTMLElement>('.info-tooltip-wrap.is-open').forEach((openEl) => {
+      openEl.classList.remove('is-open');
+      openEl.querySelector<HTMLButtonElement>('.info-badge')?.setAttribute('aria-expanded', 'false');
+    });
+    return;
+  }
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   const activeEl = document.activeElement as HTMLElement | null;
   const tag = activeEl?.tagName?.toUpperCase();
@@ -1414,6 +1579,7 @@ document.addEventListener('keydown', (event: KeyboardEvent) => {
 
   switchSelectedIssue(nextKey);
   state.simulatorMode = 'issue';
+  state.statusBanner = null;
   recomputeSimulation();
   renderCockpit();
   scrollDagToSelectedNode(true);

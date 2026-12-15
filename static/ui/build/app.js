@@ -4457,15 +4457,37 @@
   }
   function renderInfoTooltip(title, explanation, mathFormula) {
     return `
-    <span class="info-tooltip-wrap" tabindex="0">
-      <span class="info-badge" aria-label="More info">?</span>
-      <span class="info-popover">
+    <span class="info-tooltip-wrap">
+      <button type="button" class="info-badge" aria-label="More info: ${escapeHtmlText(title)}" aria-expanded="false">?</button>
+      <span class="info-popover" role="tooltip">
         <strong class="info-popover-title">${escapeHtmlText(title)}</strong>
         <span class="info-popover-body">${escapeHtmlText(explanation)}</span>
         ${mathFormula ? `<code class="info-popover-math">\u{1F4D0} ${escapeHtmlText(mathFormula)}</code>` : ""}
       </span>
     </span>
   `;
+  }
+  function resolveSubtaskProgress(node, stat, temporalState) {
+    const totalSub = node.subtaskTotalCount ?? Math.max(3, Math.min(8, Math.round(node.baseEstimateDays || 4)));
+    if (temporalState === "Done" || !temporalState && node.status.toLowerCase() === "done") {
+      if (typeof node.subtaskDoneCount === "number" && typeof node.subtaskTotalCount === "number" && node.subtaskTotalCount > 0) {
+        const doneSub2 = Math.min(totalSub, Math.max(0, node.subtaskDoneCount));
+        const progPct2 = Math.round(doneSub2 / totalSub * 100);
+        return { doneSub: doneSub2, totalSub, progPct: progPct2 };
+      }
+      return { doneSub: totalSub, totalSub, progPct: 100 };
+    }
+    if (typeof node.subtaskDoneCount === "number" && typeof node.subtaskTotalCount === "number" && node.subtaskTotalCount > 0) {
+      const doneSub2 = Math.min(totalSub, Math.max(0, node.subtaskDoneCount));
+      const progPct2 = Math.round(doneSub2 / totalSub * 100);
+      return { doneSub: doneSub2, totalSub, progPct: progPct2 };
+    }
+    let rawPct = node.subtaskProgressPct ?? stat?.completionStepPct ?? (temporalState === "In Progress" ? 50 : temporalState === "At Risk / Blocked" ? 40 : 0);
+    if (temporalState === "In Progress" && rawPct === 0) rawPct = 50;
+    if (temporalState === "At Risk / Blocked" && rawPct === 0) rawPct = 40;
+    const progPct = Math.max(0, Math.min(100, Math.round(rawPct)));
+    const doneSub = progPct >= 100 ? totalSub : progPct <= 0 ? 0 : Math.min(totalSub - 1, Math.max(1, Math.round(progPct / 100 * totalSub)));
+    return { doneSub, totalSub, progPct };
   }
   function renderDragHandleBadge(panelId, panelLabel, isDark = false) {
     return `
@@ -4716,6 +4738,8 @@
             value="${scrubberDayOffset}"
             class="tm-slider"
             id="time-machine-range"
+            aria-label="Timeline sprint forecast offset"
+            aria-valuetext="${escapeHtmlText(`${formatFriendlyDate(scrubbedDate, true)} (${relativeOffsetLabel})`)}"
             title="Drag to scrub across past sprints and future completion dates"
           />
           <span class="tm-slider-bound">Buffer (${formatFriendlyDate(activeSim.p95Date)})</span>
@@ -4756,7 +4780,7 @@
                 <span class="reserve-dot dot-blue"></span>
                 <strong>Core Work Estimate (${Math.round(baseTargetDays)}d)</strong>
               </div>
-              <span class="buffer-pill-desc">Likely Finish (${formatFriendlyDate(activeSim.p50Date)})</span>
+              <span class="buffer-pill-desc">Likely Finish \xB7 ${formatFriendlyDate(activeSim.p50Date)}</span>
             </div>
 
             <div class="buffer-pill-item" title="${escapeHtmlText(pmBufferTooltip)}">
@@ -4764,7 +4788,7 @@
                 <span class="reserve-dot dot-amber"></span>
                 <strong>Team Risk Buffer (+${Math.round(pmBufferDays)}d)</strong>
               </div>
-              <span class="buffer-pill-desc">Target Commit (${formatFriendlyDate(activeSim.p85Date)})</span>
+              <span class="buffer-pill-desc">Target Commit \xB7 ${formatFriendlyDate(activeSim.p85Date)}</span>
             </div>
 
             <div class="buffer-pill-item" title="${escapeHtmlText(execReserveTooltip)}">
@@ -4772,7 +4796,7 @@
                 <span class="reserve-dot dot-purple"></span>
                 <strong>Executive Contingency (+${Math.round(execReserveDays)}d)</strong>
               </div>
-              <span class="buffer-pill-desc">Safe Buffer (${formatFriendlyDate(activeSim.cvar95Date)})</span>
+              <span class="buffer-pill-desc">Safe Buffer \xB7 ${formatFriendlyDate(activeSim.cvar95Date)}</span>
             </div>
           </div>
         </div>
@@ -4784,7 +4808,7 @@
               <span>Delivery Confidence Distribution</span>
               ${renderInfoTooltip(
       "What is Delivery Confidence Distribution?",
-      "Shows when your project is most likely to finish across 500 Monte Carlo simulations. \u2022 Bar Height (Window Likelihood): The % of the 500 simulated runs that finished during that specific date window (taller bars = most likely finish dates). \u2022 Cumulative Confidence: The total probability of finishing ON OR BEFORE that date (e.g., Target Commit Date on " + formatFriendlyDate(activeSim.p85Date) + " has 85% confidence).",
+      `Shows when your project is most likely to finish across ${activeSim.iterations} Monte Carlo simulations. \u2022 Bar Height (Window Likelihood): The % of the ${activeSim.iterations} simulated runs that finished during that specific date window (taller bars = most likely finish dates). \u2022 Cumulative Confidence: The total probability of finishing ON OR BEFORE that date (e.g., Target Commit Date on ` + formatFriendlyDate(activeSim.p85Date) + " has 85% confidence).",
       `Likely Finish (50% odds): ${formatFriendlyDate(activeSim.p50Date)} | Target Commit Date (85% safe): ${formatFriendlyDate(activeSim.p85Date)} | Safe Buffer Date (95% cutoff): ${formatFriendlyDate(activeSim.p95Date)}`
     )}
             </div>
@@ -4792,7 +4816,7 @@
           </div>
 
           <div class="cone-box-subtitle">
-            Bar height = % of 500 simulations finishing in each date window \xB7 Hover bars for cumulative on-time confidence
+            Bar height = % of ${activeSim.iterations} simulations finishing in each date window \xB7 Hover bars for cumulative on-time confidence
           </div>
 
           <svg viewBox="0 0 ${chartW} ${chartH}" width="100%" height="${chartH}" class="cone-svg-chart">
@@ -5046,8 +5070,8 @@
             <line x1="178" y1="158" x2="${svgWidth - 14}" y2="158" stroke="#CBD5E1" stroke-width="1.25" stroke-dasharray="6 6" />
             <line x1="178" y1="310" x2="${svgWidth - 14}" y2="310" stroke="#CBD5E1" stroke-width="1.25" stroke-dasharray="6 6" />
 
-            <circle cx="24" cy="${yMid - 58}" r="3.5" fill="#64748B" />
-            <text x="33" y="${yMid - 55}" fill="#64748B" font-size="9.5" font-weight="800" letter-spacing="0.05em">
+            <circle cx="24" cy="${yMid - 58}" r="3.5" fill="#475569" />
+            <text x="33" y="${yMid - 55}" fill="#475569" font-size="9.5" font-weight="800" letter-spacing="0.05em">
               JIRA TEAM STATUS
             </text>
 
@@ -5068,10 +5092,10 @@
               ${teamNodes.length} Issues \xB7 ${doneCount}/${teamNodes.length} Done
             </text>
 
-            <text x="20" y="${yMid + 58}" fill="#64748B" font-size="9.5" font-weight="600">
+            <text x="20" y="${yMid + 58}" fill="#475569" font-size="9.5" font-weight="600">
               Set Jira Team field or
             </text>
-            <text x="20" y="${yMid + 72}" fill="#64748B" font-size="9.5" font-weight="600">
+            <text x="20" y="${yMid + 72}" fill="#475569" font-size="9.5" font-weight="600">
               team: label to split rows
             </text>
           </g>
@@ -5088,7 +5112,7 @@
             fill="${accentColor}" />
 
           <circle cx="24" cy="${yMid - 36}" r="3.5" fill="${accentColor}" />
-          <text x="33" y="${yMid - 33}" fill="#64748B" font-size="9.5" font-weight="800" letter-spacing="0.05em">
+          <text x="33" y="${yMid - 33}" fill="#475569" font-size="9.5" font-weight="800" letter-spacing="0.05em">
             ${isUnassignedTeam ? "UNASSIGNED TEAM" : "TEAM SWIMLANE"}
           </text>
 
@@ -5160,7 +5184,7 @@
         rightmostByLane.set(pos.laneIndex, { key, x: pos.x, y: pos.y });
       }
     }
-    const goalNodesAndEdges = goalsToRender.map((goal, gIdx) => {
+    const goalNodesAndEdges = graph.nodes.length === 0 ? "" : goalsToRender.map((goal, gIdx) => {
       const targetLaneIdx = Math.min(activeTeams.length - 1, gIdx % activeTeams.length);
       const yTopBand = targetLaneIdx * laneHeight + 6;
       const goalY = activeTeams.length === 1 ? goalsToRender.length === 1 ? Math.round(laneHeight / 2) : Math.round((gIdx + 1) / (goalsToRender.length + 1) * laneHeight) + 2 : yTopBand + Math.round((laneHeight - 8) / 2);
@@ -5222,21 +5246,11 @@
       if (isSelected) groupClass += " selected";
       if (isIntervenedOrigin) groupClass += " intervened-origin";
       if (isPersonHighlighted) groupClass += " person-highlighted";
-      const totalSub = node.subtaskTotalCount ?? Math.max(3, Math.min(8, Math.round(node.baseEstimateDays)));
-      let doneSub = node.subtaskDoneCount ?? 0;
-      let progPct = node.subtaskProgressPct ?? stat?.completionStepPct ?? 0;
-      if (temporalState === "Done") {
-        doneSub = totalSub;
-        progPct = 100;
-      } else if (temporalState === "In Progress" && progPct === 0) {
-        doneSub = Math.max(1, Math.round(totalSub * 0.67));
-        progPct = Math.round(doneSub / totalSub * 100);
-      } else if (temporalState === "At Risk / Blocked" && progPct === 0) {
-        doneSub = Math.max(1, Math.round(totalSub * 0.4));
-        progPct = Math.round(doneSub / totalSub * 100);
-      } else if (doneSub === 0 && progPct > 0 && totalSub > 1) {
-        doneSub = Math.min(totalSub - 1, Math.max(1, Math.round(progPct / 100 * totalSub)));
-      }
+      const { doneSub, totalSub, progPct } = resolveSubtaskProgress(
+        node,
+        stat,
+        temporalState
+      );
       const avatarInitials = getInitials(node.assignee);
       const avatarBg = getAvatarColor(node.assignee);
       const rippleShift = stat?.rippleDelayDays ?? 0;
@@ -5312,35 +5326,41 @@
           </g>
         `;
       }
+      const nodeAriaLabel = `${isDiamondGate ? `Gate: ${node.key}` : node.key} \u2014 ${node.summary} (${hoverStateLabel} \xB7 ${shapeType}, Assignee: ${node.assignee})`;
       if (isDiamondGate) {
-        const shortGateTitle = node.summary.length > 14 ? `${node.summary.slice(0, 13)}\u2026` : node.summary;
+        const shortGateTitle = node.summary.length > 12 ? `${node.summary.slice(0, 11)}\u2026` : node.summary;
         const diamondStroke = isSelected ? "#0C66E4" : "#5B21B6";
         return `
           <g
             class="${groupClass}"
+            tabindex="0"
+            role="button"
+            aria-pressed="${isSelected ? "true" : "false"}"
+            aria-label="${escapeHtmlText(nodeAriaLabel)}"
             data-node-key="${escapeHtmlText(node.key)}"
             data-node-x="${pos.x}"
             data-node-hover="${escapeHtmlText(hoverJson)}"
             transform="translate(${pos.x}, ${pos.y})"
           >
-            ${isSelected || isPersonHighlighted || pinIndex >= 0 ? `<polygon points="0,-54 54,0 0,54 -54,0" fill="none" stroke="${pinIndex >= 0 ? "#6D28D9" : isPersonHighlighted ? "#0284C7" : "#0C66E4"}" stroke-width="3" stroke-dasharray="${isPersonHighlighted && !isSelected ? "5 3" : "4 3"}" />` : ""}
-            <polygon points="0,-48 48,0 0,48 -48,0" fill="#7C3AED" stroke="${diamondStroke}" stroke-width="2.5" stroke-linejoin="round" />
+            ${isSelected || isPersonHighlighted || pinIndex >= 0 ? `<polygon points="0,-58 66,0 0,58 -66,0" fill="none" stroke="${pinIndex >= 0 ? "#6D28D9" : isPersonHighlighted ? "#0284C7" : "#0C66E4"}" stroke-width="3" stroke-dasharray="${isPersonHighlighted && !isSelected ? "5 3" : "4 3"}" />` : ""}
+            <polygon points="0,-52 60,0 0,52 -60,0" fill="#7C3AED" stroke="${diamondStroke}" stroke-width="2.5" stroke-linejoin="round" />
             <!-- Top small diamond badge -->
-            <polygon points="0,-34 7,-27 0,-20 -7,-27" fill="#EDE9FE" />
-            <polygon points="0,-30 3.5,-27 0,-24 -3.5,-27" fill="#6D28D9" />
-            <!-- Gate label -->
-            <text x="0" y="-8" text-anchor="middle" fill="#FFFFFF" font-size="10.5" font-weight="800">
-              Gate: ${escapeHtmlText(node.key)}
+            <polygon points="0,-39 6,-33 0,-27 -6,-33" fill="#EDE9FE" />
+            <polygon points="0,-36 3,-33 0,-30 -3,-33" fill="#6D28D9" />
+            <!-- High-contrast Key Pill inside widest center band -->
+            <rect x="-42" y="-21" width="84" height="17" rx="8.5" fill="#4C1D95" stroke="#DDD6FE" stroke-width="1" />
+            <text x="0" y="-9.5" text-anchor="middle" fill="#FFFFFF" font-size="9.5" font-weight="800">
+              \u25C6 ${escapeHtmlText(node.key)}
             </text>
-            <text x="0" y="5" text-anchor="middle" fill="#EDE9FE" font-size="9" font-weight="600">
+            <text x="0" y="7" text-anchor="middle" fill="#FFFFFF" font-size="8.8" font-weight="600">
               ${escapeHtmlText(shortGateTitle)}
             </text>
             <!-- Responsible Lead Avatar Circle -->
-            <circle cx="0" cy="21" r="11.5" fill="${avatarBg}" stroke="#FFFFFF" stroke-width="1.8" />
-            <text x="0" y="25" text-anchor="middle" fill="#FFFFFF" font-size="9.5" font-weight="800">
+            <circle cx="0" cy="24" r="10.5" fill="${avatarBg}" stroke="#FFFFFF" stroke-width="1.8" />
+            <text x="0" y="28" text-anchor="middle" fill="#FFFFFF" font-size="9" font-weight="800">
               ${escapeHtmlText(avatarInitials)}
             </text>
-            <circle cx="8" cy="29" r="3.5" fill="#10B981" stroke="#FFFFFF" stroke-width="1" />
+            <circle cx="8" cy="31" r="3.2" fill="#10B981" stroke="#FFFFFF" stroke-width="1" />
             ${shiftBadge}
           </g>
         `;
@@ -5355,6 +5375,10 @@
         return `
           <g
             class="${groupClass}"
+            tabindex="0"
+            role="button"
+            aria-pressed="${isSelected ? "true" : "false"}"
+            aria-label="${escapeHtmlText(nodeAriaLabel)}"
             data-node-key="${escapeHtmlText(node.key)}"
             data-node-x="${pos.x}"
             data-node-hover="${escapeHtmlText(hoverJson)}"
@@ -5375,7 +5399,7 @@
             <text x="0" y="-10" text-anchor="middle" fill="#FFFFFF" font-size="11.5" font-weight="800">
               ${escapeHtmlText(node.key)}
             </text>
-            <text x="0" y="2" text-anchor="middle" fill="#FFE4E6" font-size="9.2" font-weight="600">
+            <text x="0" y="2" text-anchor="middle" fill="#FFFFFF" font-size="9.2" font-weight="600">
               ${escapeHtmlText(shortHexTitle)}
             </text>
 
@@ -5391,7 +5415,7 @@
       }
       const radius = 44;
       const circumference = Number((2 * Math.PI * radius).toFixed(1));
-      const visualPct = Math.max(18, progPct);
+      const visualPct = progPct <= 0 ? 0 : Math.max(10, progPct);
       const arcFilled = Number((visualPct / 100 * circumference).toFixed(1));
       const isHighRiskCircle = isInBlast && rippleShift > 0;
       const innerFill = isHighRiskCircle ? "#FFF1F2" : "#FFFFFF";
@@ -5400,6 +5424,10 @@
       return `
         <g
           class="${groupClass}"
+          tabindex="0"
+          role="button"
+          aria-pressed="${isSelected ? "true" : "false"}"
+          aria-label="${escapeHtmlText(nodeAriaLabel)}"
           data-node-key="${escapeHtmlText(node.key)}"
           data-node-x="${pos.x}"
           data-node-hover="${escapeHtmlText(hoverJson)}"
@@ -5408,10 +5436,10 @@
           ${isSelected || isHighRiskCircle || isPersonHighlighted || pinIndex >= 0 ? `<circle r="50" fill="none" stroke="${pinIndex >= 0 ? "#6D28D9" : isPersonHighlighted ? "#0284C7" : isSelected ? "#0C66E4" : "#FB923C"}" stroke-width="${pinIndex >= 0 || isPersonHighlighted ? "3" : "2.5"}" ${isPersonHighlighted && !isSelected ? 'stroke-dasharray="5 3"' : ""} opacity="0.8" />` : ""}
           <!-- Base Circle Track -->
           <circle r="${radius}" fill="${innerFill}" stroke="${baseRingColor}" stroke-width="6" />
-          <!-- Sub-task / Epic Completion Progress Arc (Rotated from Top) -->
-          <circle r="${radius}" fill="none" stroke="${progressArcColor}" stroke-width="6"
-            stroke-dasharray="${arcFilled} ${circumference}" stroke-linecap="round"
-            transform="rotate(-90)" />
+          ${visualPct > 0 ? `<!-- Sub-task / Epic Completion Progress Arc (Rotated from Top) -->
+                 <circle r="${radius}" fill="none" stroke="${progressArcColor}" stroke-width="6"
+                   stroke-dasharray="${arcFilled} ${circumference}" stroke-linecap="round"
+                   transform="rotate(-90)" />` : ""}
 
           <!-- Sub-task Fraction & Completion % -->
           <text x="0" y="-19" text-anchor="middle" fill="#0F172A" font-size="12.5" font-weight="800">
@@ -5474,7 +5502,7 @@
       <div class="panel-header">
         <div class="panel-title">
           ${renderDragHandleBadge("dag", "Issue Dependency Map")}
-          <span class="stage-heading-title">Issue Dependency Map (${escapeHtmlText(graph.projectName)})</span>
+          <span class="stage-heading-title">Issue Dependency Map</span>
           ${renderInfoTooltip(
       "Issue Dependency Map & Jira Team Swimlanes",
       'Swimlanes reflect real Jira Teams configured on your issues (via the Jira Team field or team:<Name> labels). If your Jira project has no teams configured, all issues are shown inside a single unified "No Team Assigned" swimlane without inventing fake teams. \u25CF Circle = Task / Epic | \u2B22 Hexagon = Critical Path Blocker | \u25C6 Diamond = Stage Gate | \u25AC Pill = Teamwork Graph Goal.',
@@ -5487,12 +5515,13 @@
             <span class="legend-item"><span class="shape-badge-hex">\u2B22</span> Blocker</span>
             <span class="legend-item"><span class="shape-badge-diamond">\u25C6</span> Gate</span>
             <span class="legend-item"><span class="shape-badge-pill">\u25AC</span> Goal</span>
+            <span class="dag-hint-pill" title="Hold Shift while clicking issues to pin multiple scenarios, or press [ and ] keys to step through issues">Shift+click: Pin \xB7 [ / ]: Step</span>
           </div>
           <div class="dag-pan-buttons">
-            <button class="dag-pan-btn" id="btn-dag-pan-left" title="Scroll dependency map left">\u25C0</button>
+            <button type="button" class="dag-pan-btn" id="btn-dag-pan-left" aria-label="Scroll dependency map left" title="Scroll dependency map left">\u25C0</button>
             <select id="dag-issue-jump-select" class="dag-issue-jump-select" title="Jump directly to any issue in the Dependency Map (or press [ and ] keys)" aria-label="Jump to Jira issue">${jumpOptionsHtml}</select>
-            <button class="dag-pan-btn" id="btn-dag-center-selected" title="Center map on selected issue (${escapeHtmlText(selectedNodeKey)})">\u{1F3AF}</button>
-            <button class="dag-pan-btn" id="btn-dag-pan-right" title="Scroll dependency map right">\u25B6</button>
+            <button type="button" class="dag-pan-btn" id="btn-dag-center-selected" aria-label="Center dependency map on selected issue" title="Center map on selected issue (${escapeHtmlText(selectedNodeKey || "None")})">\u{1F3AF}</button>
+            <button type="button" class="dag-pan-btn" id="btn-dag-pan-right" aria-label="Scroll dependency map right" title="Scroll dependency map right">\u25B6</button>
           </div>
         </div>
       </div>
@@ -5501,6 +5530,13 @@
       <div id="dag-node-hover-card" class="dag-hover-card"></div>
 
       <div class="dag-viewport" id="dag-viewport-container">
+        ${graph.nodes.length === 0 ? `<div class="dag-empty-overlay">
+                 <div class="dag-empty-card">
+                   <strong>No issues in ${escapeHtmlText(graph.projectName)} yet</strong>
+                   <span>Populate sample linked Jira issues to explore cross-team dependency ripples, or create issues directly in Jira.</span>
+                   <button type="button" class="btn btn-primary" data-action="seed-empty-jira">+ Add Sample Issues</button>
+                 </div>
+               </div>` : ""}
         <svg width="${svgWidth}" height="${svgHeight}" viewBox="0 0 ${svgWidth} ${svgHeight}" class="dag-svg" id="pwm-dag-svg">
           <defs>
             <marker id="arrow-default" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
@@ -5547,8 +5583,9 @@
       statusBanner
     } = props;
     const hasActiveIntervention = Boolean(hasAnyIntervention) || delayDays !== 0 || addDeveloper || decoupleBlockingEdges;
+    const hasIssues = graph.nodes.length > 0;
     const topBlocker = activeSim.topBottlenecks[0];
-    const topBlockerKey = topBlocker?.key ?? graph.nodes[0]?.key ?? "N/A";
+    const topBlockerKey = hasIssues ? topBlocker?.key ?? graph.nodes[0]?.key ?? "N/A" : "N/A";
     const projectList = availableProjects.length > 0 ? [...availableProjects] : [
       {
         id: graph.projectKey,
@@ -5597,39 +5634,41 @@
       "Automatically loads issues, sub-tasks, and dependencies from your selected Jira project and runs 500 Monte Carlo simulations to forecast delivery dates and goal risks.",
       `Active Project: ${escapeHtmlText(graph.projectKey)} (${graph.nodes.length} nodes, ${graph.edges.length} links) | Latency: ${activeSim.executionTimeMs} ms`
     )}
-            ${statusBanner ? `<span class="header-status-inline" title="${escapeHtmlText(statusBanner)}">
-                     <span class="status-dot"></span>
-                     <span class="header-status-text">${escapeHtmlText(statusBanner)}</span>
-                   </span>` : ""}
           </div>
         </div>
       </div>
 
       <div class="header-actions">
-        <button class="btn btn-primary" id="btn-sync-jira" title="Refresh live issues and dependency links from Jira">
+        <button type="button" class="btn btn-primary" id="btn-sync-jira" title="Refresh live issues and dependency links from Jira">
           \u21BB Sync Jira Project
         </button>
-        ${graph.isSyntheticDemo || graph.nodes.length === 0 ? `<button class="btn" id="btn-create-jira-issues" title="Populate sample linked Jira issues into this project">
+        ${graph.isSyntheticDemo || graph.nodes.length === 0 ? `<button type="button" class="btn" id="btn-create-jira-issues" title="Populate sample linked Jira issues into this project">
                  + Add Sample Issues
                </button>` : ""}
-        <button class="btn" id="btn-jump-bottleneck" title="Select the #1 critical path blocker issue">
-          \u{1F3AF} Focus Blocker (${escapeHtmlText(topBlockerKey)})
+        <button type="button" class="btn" id="btn-jump-bottleneck" ${!hasIssues ? 'disabled aria-disabled="true"' : ""} title="${hasIssues ? "Select the #1 critical path blocker issue" : "No issues available in this project"}">
+          ${hasIssues ? `\u{1F3AF} Focus Blocker (${escapeHtmlText(topBlockerKey)})` : "\u{1F3AF} Focus Blocker"}
         </button>
-        ${props.isCustomLayout ? `<button class="btn" id="btn-reset-layout" title="Restore default panel positions">
+        ${props.isCustomLayout ? `<button type="button" class="btn" id="btn-reset-layout" title="Restore default panel positions">
                  \u21C4 Reset Layout
                </button>` : ""}
-        <button class="btn ${hasActiveIntervention ? "btn-danger-outline" : ""}" id="btn-reset-sim" title="Reset What-If simulation back to baseline">
+        <button type="button" class="btn ${hasActiveIntervention ? "btn-danger-outline" : ""}" id="btn-reset-sim" title="Reset What-If simulation back to baseline">
           Reset
         </button>
       </div>
+      ${statusBanner ? `<div class="header-status-row" role="status" aria-live="polite" title="${escapeHtmlText(statusBanner)}">
+               <span class="status-dot"></span>
+               <span class="header-status-text">${escapeHtmlText(statusBanner)}</span>
+             </div>` : ""}
     </header>
   `;
   }
   function renderLeftStatusRail(props) {
     const { graph, baselineSim, activeSim, intervention } = props;
+    const hasIssues = graph.nodes.length > 0;
     const p85Shift = intervention ? intervention.p85ShiftDays : 0;
     const topBlocker = activeSim.topBottlenecks[0];
-    const topBlockerKey = topBlocker?.key ?? graph.nodes[0]?.key ?? "N/A";
+    const topBlockerKey = hasIssues ? topBlocker?.key ?? graph.nodes[0]?.key ?? "N/A" : "N/A";
+    const topBlockerDownstream = topBlocker?.downstreamCount ?? 0;
     const superCriticalCount = activeSim.superCriticalNodes?.length ?? 0;
     const evm = activeSim.earnedValue;
     const baseOnTimePct = activeSim.goalImpacts.length > 0 ? Math.max(
@@ -5648,6 +5687,8 @@
     const slipDisplay = p85Shift > 0 ? `+${p85Shift.toFixed(1)}d` : p85Shift < 0 ? `${p85Shift.toFixed(1)}d` : `\xB1${Math.max(1, Math.round(activeSim.p85Days - activeSim.p50Days))}d`;
     const slipRatio = p85Shift > 0 ? Math.min(1, 0.35 + p85Shift / 25) : p85Shift < 0 ? 0.28 : 0.45;
     const gauge2Color = p85Shift > 0 ? "#F59E0B" : p85Shift < 0 ? "#10B981" : "#FBBF24";
+    const gauge2TextClass = p85Shift < 0 ? "text-emerald-light" : p85Shift >= 3 ? "text-coral-light" : "text-amber-light";
+    const gauge2Label = p85Shift < 0 ? "Schedule Gain" : p85Shift > 0 ? "Schedule Slip" : "Forecast Spread";
     const blockerCount = activeSim.criticalPathNodes.length;
     const blockerRatio = Math.min(
       1,
@@ -5688,16 +5729,16 @@
           </div>
         </div>
 
-        <!-- Gauge 2: Schedule Slip / Spread -->
+        <!-- Gauge 2: Schedule Slip / Gain / Spread -->
         <div class="rail-gauge-card" title="Schedule shift relative to baseline Target Commit Date">
           <div class="rail-gauge-visual">
             ${renderArchGaugeSvg(slipRatio, gauge2Color)}
-            <div class="rail-gauge-value text-amber-light">
+            <div class="rail-gauge-value ${gauge2TextClass}">
               ${slipDisplay}
             </div>
           </div>
           <div class="rail-gauge-label">
-            <span>${p85Shift !== 0 ? "Schedule Slip" : "Forecast Spread"}</span>
+            <span>${gauge2Label}</span>
             ${renderInfoTooltip(
       "Schedule Slip & Safety Buffer Spread",
       "Shows net schedule shift from active What-If changes, or the team risk buffer between Likely Finish and Target Commit Date.",
@@ -5712,13 +5753,13 @@
         <!-- Gauge 3: Blocker Float -->
         <div class="rail-gauge-card" title="Critical path blockers and negative float issues">
           <div class="rail-gauge-visual">
-            ${renderArchGaugeSvg(blockerRatio, "#F43F5E")}
-            <div class="rail-gauge-value text-coral-light">
-              ${blockerCount}
+            ${renderArchGaugeSvg(hasIssues ? blockerRatio : 0.08, hasIssues ? "#F43F5E" : "#475569")}
+            <div class="rail-gauge-value ${hasIssues ? "text-coral-light" : "text-amber-light"}">
+              ${hasIssues ? blockerCount : "\u2014"}
             </div>
           </div>
           <div class="rail-gauge-label">
-            <span>Blocker Float (${escapeHtmlText(topBlockerKey)})</span>
+            <span>${hasIssues ? `Blocker Float (${escapeHtmlText(topBlockerKey)})` : "Blocker Float"}</span>
             ${renderInfoTooltip(
       "Critical Path Blockers & Float",
       "Issues on the critical path with zero or negative total float that directly gate release completion.",
@@ -5726,7 +5767,7 @@
     )}
           </div>
           <div class="rail-gauge-sub">
-            <strong>${escapeHtmlText(topBlockerKey)}</strong> gates <strong>${topBlocker?.downstreamCount ?? 1} issues</strong>
+            ${hasIssues ? `<strong>${escapeHtmlText(topBlockerKey)}</strong> gates <strong>${topBlockerDownstream} ${topBlockerDownstream === 1 ? "issue" : "issues"}</strong>` : "No blockers in project"}
           </div>
         </div>
 
@@ -5763,7 +5804,7 @@
     )}
         </div>
         <div class="rail-goals-tree">
-          ${activeSim.goalImpacts.map((goal, idx) => {
+          ${!hasIssues ? `<div class="rail-goals-empty">No Teamwork Graph Goals linked yet.</div>` : activeSim.goalImpacts.map((goal) => {
       const probPct = Math.round(goal.probabilityOfOnTime * 100);
       const dotClass = goal.status === "Off Track" ? "tree-dot-coral" : goal.status === "At Risk" ? "tree-dot-amber" : "tree-dot-green";
       const barColor = goal.status === "Off Track" ? "#F43F5E" : goal.status === "At Risk" ? "#F59E0B" : "#10B981";
@@ -6061,7 +6102,7 @@
         const signStr = d.shiftDays > 0 ? `+${d.shiftDays}d` : `${d.shiftDays}d`;
         const lozClass = d.shiftDays > 0 ? "jira-lozenge-danger" : "jira-lozenge-done";
         return `
-          <tr data-select-node="${escapeHtmlText(d.key)}" class="clickable-row" title="Click to inspect ${escapeHtmlText(d.key)} (${escapeHtmlText(d.summary)})">
+          <tr data-select-node="${escapeHtmlText(d.key)}" tabindex="0" role="button" class="clickable-row" title="Click to inspect ${escapeHtmlText(d.key)} (${escapeHtmlText(d.summary)})">
             <td><strong class="jira-issue-key">${escapeHtmlText(d.key)}</strong></td>
             <td>${escapeHtmlText(d.summary.slice(0, 30))}${d.summary.length > 30 ? "\u2026" : ""}</td>
             <td>${formatFriendlyDate(d.intervenedP85Date)}</td>
@@ -6086,7 +6127,7 @@
     if (activeRightTab === "bottlenecks") {
       return activeSim.topBottlenecks.slice(0, 5).map(
         (b, idx) => `
-        <div class="bottleneck-item" data-select-node="${escapeHtmlText(b.key)}" title="Click to select ${escapeHtmlText(b.key)} | Ripple Weight: ${b.downstreamRippleWeight}">
+        <div class="bottleneck-item" data-select-node="${escapeHtmlText(b.key)}" tabindex="0" role="button" title="Click to select ${escapeHtmlText(b.key)} | Ripple Weight: ${b.downstreamRippleWeight}">
           <div class="bottleneck-row-top">
             <span>
               <strong class="text-brand">#${idx + 1} ${escapeHtmlText(b.key)}</strong>
@@ -6218,7 +6259,7 @@
           \u{1F4A1} <strong>Triage Advice:</strong> ${escapeHtmlText(primaryActionRec)}
         </div>
         <div class="gov-stat-row">
-          <span title="Estimated hours of downstream code/interface rework if this issue changes late">Rework Risk: <strong class="text-warning">~${activeSim.estimatedReworkHours} hrs</strong></span>
+          <span title="Estimated hours of downstream code/interface rework if this issue changes late">Rework Risk: <strong class="text-warning">\u2248 ${Math.max(0, Number(activeSim.estimatedReworkHours ?? 0)).toFixed(1)} hrs</strong></span>
           <span title="Worst-case finish date across the 5% most delayed scenarios">Worst-Case Date: <strong class="text-danger">${formatFriendlyDate(activeSim.cvar95Date, true)}</strong></span>
         </div>
       </div>
@@ -6277,7 +6318,10 @@
           </div>
           <div class="intervention-box">
             <div class="empty-tab-notice">
-              Project <strong>${escapeHtmlText(graph.projectName)}</strong> has 0 issues yet. Click <strong>+ Add Sample Issues</strong> in the top bar to populate linked Jira tasks and start running What-If simulations.
+              Project <strong>${escapeHtmlText(graph.projectName)}</strong> has 0 issues yet. Click <strong>+ Add Sample Issues</strong> to populate linked Jira tasks and start running What-If simulations.
+              <div class="empty-cta-wrap">
+                <button type="button" class="btn btn-primary" data-action="seed-empty-jira">+ Add Sample Issues</button>
+              </div>
             </div>
           </div>
         </div>
@@ -6306,9 +6350,18 @@
     const activeLozenge = totalStackedCount > 1 ? `<span class="jira-lozenge jira-lozenge-goal">${totalStackedCount} STACKED</span>` : activePersonEntries.length === 1 && !hasCurrentNodeMod ? `<span class="jira-lozenge jira-lozenge-inprogress">PERSON SCENARIO</span>` : delayDays > 0 ? `<span class="jira-lozenge jira-lozenge-danger">+${delayDays}D DELAY</span>` : delayDays < 0 ? `<span class="jira-lozenge jira-lozenge-done">${delayDays}D FASTER</span>` : addDeveloper || decoupleBlockingEdges || trimScope ? `<span class="jira-lozenge jira-lozenge-done">MITIGATED</span>` : `<span class="jira-lozenge jira-lozenge-todo">BASELINE</span>`;
     const uncertaintyLabel = selectedNode.uncertaintySigma >= 1.8 ? "High" : selectedNode.uncertaintySigma >= 1 ? "Medium" : "Low";
     const assigneeInitials = getInitials(selectedNode.assignee);
-    const doneSub = selectedNode.subtaskDoneCount ?? 0;
-    const totalSub = selectedNode.subtaskTotalCount ?? 4;
-    const progPct = selectedNode.subtaskProgressPct ?? selectedStat?.completionStepPct ?? (selectedNode.status === "Done" ? 100 : selectedNode.status === "In Progress" ? 50 : 0);
+    const { doneSub, totalSub, progPct } = resolveSubtaskProgress(
+      selectedNode,
+      selectedStat
+    );
+    const scrubberOffset = props.scrubberDayOffset ?? 0;
+    const scrubbedDateStr = scrubberOffset !== 0 ? addCalendarDays(graph.referenceDate, scrubberOffset) : "";
+    const scrubbedTemporalState = scrubberOffset !== 0 ? evaluateNodeTemporalState(
+      selectedNode,
+      selectedStat,
+      scrubberOffset,
+      totalStackedCount > 0
+    ) : null;
     const isTopBlocker = activeSim.topBottlenecks.slice(0, 3).some((b) => b.key === selectedNode.key) || selectedNode.status.toLowerCase() === "blocked" || delayDays > 0;
     const isStageGate = Boolean(selectedNode.isStageGate) || Boolean(selectedNode.confluenceDecision);
     const shapeTaxonomyBadge = isStageGate ? `<span class="shape-badge-diamond">\u25C6 STAGE GATE</span>` : isTopBlocker ? `<span class="shape-badge-hex">\u2B22 BLOCKER</span>` : `<span class="shape-badge-circle">\u25CF TASK / EPIC</span>`;
@@ -6361,7 +6414,7 @@
       const badgeNum = circledNums[idx] ?? `#${idx + 1}`;
       const activeCls = simulatorMode === "issue" && key === selectedNodeKey ? "active" : "";
       return `
-        <div class="scenario-chip ${activeCls}" data-focus-pin="${escapeHtmlText(key)}" title="Click to edit pinned scenario for ${escapeHtmlText(key)}">
+        <div class="scenario-chip ${activeCls}" data-focus-pin="${escapeHtmlText(key)}" tabindex="0" role="button" title="Click to edit pinned scenario for ${escapeHtmlText(key)}">
           <span class="scenario-chip-label">${badgeNum} ${escapeHtmlText(key)}: ${escapeHtmlText(summarizeNodeOverride(ov))}</span>
           <button type="button" class="scenario-chip-remove" data-unpin-node="${escapeHtmlText(key)}" title="Remove ${escapeHtmlText(key)} from scenario stack">\xD7</button>
         </div>
@@ -6371,22 +6424,24 @@
       const shortName = name.length > 14 ? `${name.split(/\s+/)[0]} ${name.split(/\s+/)[1]?.[0] ?? ""}.`.trim() : name;
       const activeCls = simulatorMode === "person" && name === currentPersonName ? "active" : "";
       return `
-        <div class="scenario-chip person-chip ${activeCls}" data-focus-person="${escapeHtmlText(name)}" title="Click to edit person capacity scenario for ${escapeHtmlText(name)}">
+        <div class="scenario-chip person-chip ${activeCls}" data-focus-person="${escapeHtmlText(name)}" tabindex="0" role="button" title="Click to edit person capacity scenario for ${escapeHtmlText(name)}">
           <span class="scenario-chip-label">\u{1F464} ${escapeHtmlText(shortName)}: ${escapeHtmlText(summarizeAssigneeOverride(aOv))}</span>
           <button type="button" class="scenario-chip-remove" data-clear-person="${escapeHtmlText(name)}" title="Remove ${escapeHtmlText(name)} from scenario stack">\xD7</button>
         </div>
       `;
     }).join("");
+    const canPinCurrent = isCurrentPinned || hasCurrentNodeMod;
     const stackBarHtml = `
     <div class="scenario-stack-bar">
       <div class="scenario-stack-header">
-        <span>Active Scenario Stack (${pinnedEntries.length + activePersonEntries.length})</span>
+        <span>Active Scenario Stack (${totalStackedCount})</span>
         <div class="scenario-stack-actions">
           ${simulatorMode === "issue" ? `<button
                    type="button"
                    class="btn-pin-issue ${isCurrentPinned ? "is-pinned" : ""}"
                    id="btn-pin-current-issue"
-                   title="${isCurrentPinned ? "Unpin this issue from the multi-issue scenario stack" : "Lock this issue into Active Scenario Stack so you can tweak other issues simultaneously"}"
+                   ${!canPinCurrent ? 'disabled aria-disabled="true"' : ""}
+                   title="${isCurrentPinned ? "Unpin this issue from the multi-issue scenario stack" : canPinCurrent ? "Lock this issue into Active Scenario Stack so you can tweak other issues simultaneously" : "Adjust schedule or toggle a mitigation first to pin this issue"}"
                  >
                    ${isCurrentPinned ? `\u2713 Pinned (${circledNums[pinRank - 1] ?? `#${pinRank}`})` : `\u{1F4CC} Pin ${escapeHtmlText(selectedNode.key)}`}
                  </button>` : ""}
@@ -6431,7 +6486,10 @@
           <span class="node-key-tag">${escapeHtmlText(selectedNode.key)}</span>
           ${shapeTaxonomyBadge}
         </div>
-        ${renderJiraStatusLozenge(selectedNode.status)}
+        <div class="node-banner-actions">
+          ${renderJiraStatusLozenge(selectedNode.status)}
+          ${scrubbedTemporalState ? `<span class="jira-lozenge jira-lozenge-neutral" title="Projected status on scrubbed timeline date ${formatFriendlyDate(scrubbedDateStr, true)}">${escapeHtmlText(formatFriendlyDate(scrubbedDateStr))}: ${escapeHtmlText(scrubbedTemporalState)}</span>` : ""}
+        </div>
       </div>
       <div class="node-summary-text">${escapeHtmlText(selectedNode.summary)}</div>
       <div class="node-subtask-bar-wrap" title="Overall Issue / Epic Sub-task Completion: ${doneSub}/${totalSub} Sub-tasks (${progPct}%)">
@@ -6490,6 +6548,8 @@
         value="${delayDays}"
         class="delay-range-input"
         id="delay-slider-input"
+        aria-label="Schedule change in days"
+        aria-valuetext="${escapeHtmlText(delaySignLabel)}"
       />
       <div class="preset-row">
         ${[-5, -3, 0, 5, 10, 18, 30].map(
@@ -6609,6 +6669,8 @@
         value="${ptoDays}"
         class="delay-range-input"
         id="person-pto-slider-input"
+        aria-label="Assignee unavailability in days"
+        aria-valuetext="${escapeHtmlText(ptoSignLabel)}"
       />
       <div class="preset-row">
         ${[-3, 0, 2, 5, 10, 15].map(
@@ -6668,6 +6730,8 @@
           <div class="sim-mode-switcher" role="tablist" aria-label="Simulation target mode">
             <button
               type="button"
+              role="tab"
+              aria-selected="${simulatorMode === "issue" ? "true" : "false"}"
               class="sim-mode-btn ${simulatorMode === "issue" ? "active" : ""}"
               data-sim-mode="issue"
             >
@@ -6675,6 +6739,8 @@
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected="${simulatorMode === "person" ? "true" : "false"}"
               class="sim-mode-btn ${simulatorMode === "person" ? "active" : ""}"
               data-sim-mode="person"
             >
@@ -6698,13 +6764,13 @@
             </div>
 
             <div class="mc-bell-curve-wrap" title="500-Run Monte Carlo Release Probability Curve (Likely Finish / Target Commit Date / Safe Buffer Date)">
-              <svg width="100%" height="52" viewBox="0 0 280 52" class="mc-bell-svg">
-                <path d="M 8 48 C 60 48, ${Math.max(40, simP85X - 45)} 8, ${simP85X - 14} 8 C ${simP85X + 18} 8, 235 48, 272 48 Z" fill="${bellFill}" />
-                <path d="M 8 48 C 60 48, ${Math.max(40, simP85X - 45)} 8, ${simP85X - 14} 8 C ${simP85X + 18} 8, 235 48, 272 48" fill="none" stroke="${bellStroke}" stroke-width="2" />
-                <line x1="${baseP50X}" y1="8" x2="${baseP50X}" y2="48" stroke="#64748B" stroke-width="1.3" stroke-dasharray="3 2" />
-                <line x1="${simP85X}" y1="5" x2="${simP85X}" y2="48" stroke="${bellStroke}" stroke-width="2" />
-                <rect x="8" y="3" width="104" height="16" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" />
-                <text x="60" y="14" text-anchor="middle" fill="${bellStroke}" font-size="9.5" font-weight="700">Target: ${escapeHtmlText(formatFriendlyDate(activeSim.p85Date))}</text>
+              <svg width="100%" height="44" viewBox="0 0 280 44" class="mc-bell-svg">
+                <path d="M 8 40 C 60 40, ${Math.max(40, simP85X - 45)} 7, ${simP85X - 14} 7 C ${simP85X + 18} 7, 235 40, 272 40 Z" fill="${bellFill}" />
+                <path d="M 8 40 C 60 40, ${Math.max(40, simP85X - 45)} 7, ${simP85X - 14} 7 C ${simP85X + 18} 7, 235 40, 272 40" fill="none" stroke="${bellStroke}" stroke-width="2" />
+                <line x1="${baseP50X}" y1="7" x2="${baseP50X}" y2="40" stroke="#64748B" stroke-width="1.3" stroke-dasharray="3 2" />
+                <line x1="${simP85X}" y1="4" x2="${simP85X}" y2="40" stroke="${bellStroke}" stroke-width="2" />
+                <rect x="8" y="2" width="104" height="16" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" />
+                <text x="60" y="13" text-anchor="middle" fill="${bellStroke}" font-size="9.5" font-weight="700">Target: ${escapeHtmlText(formatFriendlyDate(activeSim.p85Date))}</text>
               </svg>
             </div>
 
@@ -6731,7 +6797,7 @@
                     <div class="dist-compare-label">
                       <strong>${escapeHtmlText(row.label)}</strong>
                       <span>
-                        ${formatFriendlyDate(row.baseDate)} \u2192 <strong>${formatFriendlyDate(row.intDate)}</strong> ${diffBadge}
+                        ${row.baseDate === row.intDate && Math.abs(diff) > 0 ? `<strong>${formatFriendlyDate(row.intDate)}</strong> ${diffBadge} <span class="text-muted">buffer</span>` : `${formatFriendlyDate(row.baseDate)} \u2192 <strong>${formatFriendlyDate(row.intDate)}</strong> ${diffBadge}`}
                       </span>
                     </div>
                     <svg width="100%" height="14" class="dual-bar-svg">
@@ -6744,25 +6810,26 @@
                 `;
     }).join("")}
 
-            <button class="btn btn-primary btn-rovo-copy" id="btn-copy-rovo-prompt" title="Copy prompt for @Rovo-World-Model Agent in Rovo Chat">
+            <button type="button" class="btn btn-primary btn-rovo-copy" id="btn-copy-rovo-prompt" title="Copy prompt for @Rovo-World-Model Agent in Rovo Chat">
               ${copiedPromptNotice ? "\u2713 Copied Prompt for @Rovo-World-Model Agent!" : "\u2728 Ask @Rovo-World-Model Agent"}
             </button>
+            ${copiedPromptNotice ? `<div class="rovo-copy-inline-note" role="status">Prompt copied \u2014 open <strong>Rovo Chat</strong> in Jira and paste to ask <code>@Rovo-World-Model Agent</code>.</div>` : ""}
           </div>
         </div>
 
         <!-- Unified Inspector Tabs Section -->
         <div class="scenario-inspector-section">
-          <div class="tab-bar">
-            <button class="tab-btn ${activeRightTab === "cascade" ? "active" : ""}" data-tab="cascade">
+          <div class="tab-bar" role="tablist" aria-label="Scenario inspector tabs">
+            <button type="button" role="tab" aria-selected="${activeRightTab === "cascade" ? "true" : "false"}" class="tab-btn ${activeRightTab === "cascade" ? "active" : ""}" data-tab="cascade">
               Impacted (${activeSim.blastRadiusNodes.length})
             </button>
-            <button class="tab-btn ${activeRightTab === "bottlenecks" ? "active" : ""}" data-tab="bottlenecks">
+            <button type="button" role="tab" aria-selected="${activeRightTab === "bottlenecks" ? "true" : "false"}" class="tab-btn ${activeRightTab === "bottlenecks" ? "active" : ""}" data-tab="bottlenecks">
               Blockers (${activeSim.topBottlenecks.length})
             </button>
-            <button class="tab-btn ${activeRightTab === "governance" ? "active" : ""}" data-tab="governance">
+            <button type="button" role="tab" aria-selected="${activeRightTab === "governance" ? "true" : "false"}" class="tab-btn ${activeRightTab === "governance" ? "active" : ""}" data-tab="governance">
               Delivery Health
             </button>
-            <button class="tab-btn ${activeRightTab === "rovo-mcp" ? "active" : ""}" data-tab="rovo-mcp">
+            <button type="button" role="tab" aria-selected="${activeRightTab === "rovo-mcp" ? "true" : "false"}" class="tab-btn ${activeRightTab === "rovo-mcp" ? "active" : ""}" data-tab="rovo-mcp">
               AI Action Plan
             </button>
           </div>
@@ -7039,9 +7106,55 @@
     state.statusBanner = "Panel layout updated \u2014 drag any top-corner \u283F\u21C4 icon to move panels or click \u21C4 Reset Layout.";
     renderCockpit();
   }
+  function captureFocusSelector() {
+    const active = document.activeElement;
+    const root = document.getElementById("app-root");
+    if (!active || !root || !root.contains(active)) return null;
+    if (active.id) {
+      return `#${active.id}`;
+    }
+    const attrPriority = [
+      "data-tab",
+      "data-sim-mode",
+      "data-preset-delay",
+      "data-preset-pto",
+      "data-epoch-idx",
+      "data-select-assignee",
+      "data-node-key",
+      "data-drag-panel",
+      "data-select-node",
+      "data-focus-pin",
+      "data-focus-person",
+      "data-action"
+    ];
+    for (const attr of attrPriority) {
+      const val = active.getAttribute(attr);
+      if (val !== null) {
+        const escapedVal = val.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+        return `[${attr}="${escapedVal}"]`;
+      }
+    }
+    return null;
+  }
+  function restoreFocusSelector(selector, prevScrollY) {
+    if (selector) {
+      try {
+        const target = document.querySelector(selector);
+        if (target && typeof target.focus === "function") {
+          target.focus({ preventScroll: true });
+        }
+      } catch {
+      }
+    }
+    if (typeof window.scrollTo === "function" && Math.abs(window.scrollY - prevScrollY) > 4) {
+      window.scrollTo(0, prevScrollY);
+    }
+  }
   function renderCockpit(activeSliderId) {
     const root = document.getElementById("app-root");
     if (!root) return;
+    const prevFocusSelector = activeSliderId ? null : captureFocusSelector();
+    const prevScrollY = typeof window !== "undefined" ? window.scrollY : 0;
     const dagViewport = document.getElementById("dag-viewport-container");
     const prevDagScrollLeft = dagViewport?.scrollLeft ?? 0;
     const prevDagScrollTop = dagViewport?.scrollTop ?? 0;
@@ -7101,7 +7214,8 @@
       selectedAssignee: state.selectedAssignee,
       assigneeOverrides: state.assigneeOverrides,
       activeRightTab: state.activeRightTab,
-      copiedPromptNotice: state.copiedPromptNotice
+      copiedPromptNotice: state.copiedPromptNotice,
+      scrubberDayOffset: state.scrubberDayOffset
     });
     const headerMount = document.getElementById("header-mount");
     const leftRailMount = document.getElementById("left-rail-mount");
@@ -7197,6 +7311,7 @@
       if (prevDagScrollTop > 0) restoredViewport.scrollTop = prevDagScrollTop;
     }
     attachCockpitEventListeners();
+    restoreFocusSelector(prevFocusSelector, prevScrollY);
   }
   async function loadJiraProjectGraph(projectKey) {
     const remoteData = await invokeForgeResolver("getGraphData", projectKey ? { projectKey } : {});
@@ -7262,78 +7377,108 @@
         if (nextKey) {
           switchSelectedIssue(nextKey);
           state.simulatorMode = "issue";
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit();
           scrollDagToSelectedNode(true);
         }
       });
     }
+    const showNodeHoverCard = (el) => {
+      if (!hoverCard) return;
+      const rawHover = el.getAttribute("data-node-hover");
+      if (!rawHover) return;
+      try {
+        const info = JSON.parse(rawHover);
+        const blockedByStr = info.blockedByKeys && info.blockedByKeys.length > 0 ? info.blockedByKeys.join(", ") : "None";
+        const blocksStr = info.blocksKeys && info.blocksKeys.length > 0 ? info.blocksKeys.join(", ") : "None";
+        const shiftLine = info.rippleShift > 0 ? `<strong class="text-danger">+${info.rippleShift.toFixed(1)}d downstream slip</strong>` : info.rippleShift < 0 ? `<strong class="text-success">${info.rippleShift.toFixed(1)}d faster</strong>` : `<span class="text-muted">On Baseline Schedule</span>`;
+        const floatDays = info.totalFloatDays ?? 0;
+        const floatBadge = floatDays < 0 ? `<strong class="text-danger">${floatDays.toFixed(1)}d (Super-Critical)</strong>` : floatDays === 0 ? `<strong class="text-warning">0.0d (Critical Path)</strong>` : `<strong class="text-success">+${floatDays.toFixed(1)}d Slack</strong>`;
+        const stepPct = info.completionStepPct ?? 0;
+        const stepLabel = info.subtaskLabel ?? (stepPct === 75 ? "75% (Awaiting Handoff)" : stepPct === 100 ? "100% (Accepted)" : `${stepPct}%`);
+        hoverCard.innerHTML = `
+        <div class="hover-card-header">
+          <span class="hover-card-key">${escapeHtmlText(info.key)}${info.isStageGate ? " \xB7 STAGE GATE" : ""}</span>
+          <span class="jira-lozenge jira-lozenge-todo">${escapeHtmlText(info.status.toUpperCase())}</span>
+        </div>
+        <div class="hover-card-title">${escapeHtmlText(info.summary)}</div>
+        <div class="hover-card-meta">
+          <div><span>Assignee:</span> <strong>${escapeHtmlText(info.assignee)}</strong></div>
+          <div><span>Overall Progress:</span> <strong>${escapeHtmlText(stepLabel)}</strong></div>
+          <div><span>Projected Finish:</span> <strong>${escapeHtmlText(info.p85Date)}</strong></div>
+          <div><span>Deadline Float:</span> ${floatBadge}</div>
+          <div><span>Schedule Impact:</span> ${shiftLine}</div>
+          <div><span>Blocked by:</span> <strong>${escapeHtmlText(blockedByStr)}</strong></div>
+          <div><span>Blocks:</span> <strong>${escapeHtmlText(blocksStr)}</strong></div>
+          <div><span>Linked Goal:</span> <strong>${escapeHtmlText(info.goalName)}</strong></div>
+        </div>
+        ${info.adr ? `<div class="hover-card-adr">\u{1F4C4} ${escapeHtmlText(info.adr)}</div>` : ""}
+        <div class="hover-card-math">
+          \u{1F4D0} <code>Expected: ${(info.pertMean ?? info.estimateDays).toFixed(1)}d (\xB1${(info.pertSigma ?? info.sigma).toFixed(1)}d) | Critical Path Risk: ${info.criticalityPct}%</code>
+        </div>
+        <div class="hover-card-tip">Click or press Enter to select &amp; simulate</div>
+      `;
+        hoverCard.classList.add("is-visible");
+      } catch {
+      }
+    };
+    const hideNodeHoverCard = () => {
+      if (hoverCard) {
+        hoverCard.classList.remove("is-visible");
+      }
+    };
+    const selectDagNode = (key, shiftKey = false) => {
+      switchSelectedIssue(key, shiftKey);
+      state.simulatorMode = "issue";
+      state.statusBanner = null;
+      recomputeSimulation();
+      renderCockpit();
+    };
     document.querySelectorAll(".dag-node-group").forEach((el) => {
       el.addEventListener("click", (event) => {
         const key = el.getAttribute("data-node-key");
         if (key) {
-          switchSelectedIssue(key, event.shiftKey);
-          state.simulatorMode = "issue";
-          recomputeSimulation();
-          renderCockpit();
+          selectDagNode(key, event.shiftKey);
         }
       });
-      el.addEventListener("mouseenter", () => {
-        if (!hoverCard) return;
-        const rawHover = el.getAttribute("data-node-hover");
-        if (!rawHover) return;
-        try {
-          const info = JSON.parse(rawHover);
-          const blockedByStr = info.blockedByKeys && info.blockedByKeys.length > 0 ? info.blockedByKeys.join(", ") : "None";
-          const blocksStr = info.blocksKeys && info.blocksKeys.length > 0 ? info.blocksKeys.join(", ") : "None";
-          const shiftLine = info.rippleShift > 0 ? `<strong class="text-danger">+${info.rippleShift.toFixed(1)}d downstream slip</strong>` : info.rippleShift < 0 ? `<strong class="text-success">${info.rippleShift.toFixed(1)}d faster</strong>` : `<span class="text-muted">On Baseline Schedule</span>`;
-          const floatDays = info.totalFloatDays ?? 0;
-          const floatBadge = floatDays < 0 ? `<strong class="text-danger">${floatDays.toFixed(1)}d (Super-Critical)</strong>` : floatDays === 0 ? `<strong class="text-warning">0.0d (Critical Path)</strong>` : `<strong class="text-success">+${floatDays.toFixed(1)}d Slack</strong>`;
-          const stepPct = info.completionStepPct ?? 0;
-          const stepLabel = info.subtaskLabel ?? (stepPct === 75 ? "75% (Awaiting Handoff)" : stepPct === 100 ? "100% (Accepted)" : `${stepPct}%`);
-          hoverCard.innerHTML = `
-          <div class="hover-card-header">
-            <span class="hover-card-key">${escapeHtmlText(info.key)}${info.isStageGate ? " \xB7 STAGE GATE" : ""}</span>
-            <span class="jira-lozenge jira-lozenge-todo">${escapeHtmlText(info.status.toUpperCase())}</span>
-          </div>
-          <div class="hover-card-title">${escapeHtmlText(info.summary)}</div>
-          <div class="hover-card-meta">
-            <div><span>Assignee:</span> <strong>${escapeHtmlText(info.assignee)}</strong></div>
-            <div><span>Overall Progress:</span> <strong>${escapeHtmlText(stepLabel)}</strong></div>
-            <div><span>Projected Finish:</span> <strong>${escapeHtmlText(info.p85Date)}</strong></div>
-            <div><span>Deadline Float:</span> ${floatBadge}</div>
-            <div><span>Schedule Impact:</span> ${shiftLine}</div>
-            <div><span>Blocked by:</span> <strong>${escapeHtmlText(blockedByStr)}</strong></div>
-            <div><span>Blocks:</span> <strong>${escapeHtmlText(blocksStr)}</strong></div>
-            <div><span>Linked Goal:</span> <strong>${escapeHtmlText(info.goalName)}</strong></div>
-          </div>
-          ${info.adr ? `<div class="hover-card-adr">\u{1F4C4} ${escapeHtmlText(info.adr)}</div>` : ""}
-          <div class="hover-card-math">
-            \u{1F4D0} <code>Expected: ${(info.pertMean ?? info.estimateDays).toFixed(1)}d (\xB1${(info.pertSigma ?? info.sigma).toFixed(1)}d) | Critical Path Risk: ${info.criticalityPct}%</code>
-          </div>
-          <div class="hover-card-tip">Click issue card to select &amp; simulate</div>
-        `;
-          hoverCard.classList.add("is-visible");
-        } catch {
+      el.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          const key = el.getAttribute("data-node-key");
+          if (key) {
+            selectDagNode(key, event.shiftKey);
+          }
         }
       });
-      el.addEventListener("mouseleave", () => {
-        if (hoverCard) {
-          hoverCard.classList.remove("is-visible");
-        }
-      });
+      el.addEventListener("mouseenter", () => showNodeHoverCard(el));
+      el.addEventListener("focus", () => showNodeHoverCard(el));
+      el.addEventListener("mouseleave", hideNodeHoverCard);
+      el.addEventListener("blur", hideNodeHoverCard);
     });
     document.querySelectorAll("[data-focus-pin]").forEach((chip) => {
-      chip.addEventListener("click", (e) => {
-        const target = e.target;
-        if (target?.closest("[data-unpin-node]")) return;
+      const activatePinChip = () => {
         const key = chip.getAttribute("data-focus-pin");
         if (key) {
           switchSelectedIssue(key);
           state.simulatorMode = "issue";
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit();
           scrollDagToSelectedNode(true);
+        }
+      };
+      chip.addEventListener("click", (e) => {
+        const target = e.target;
+        if (target?.closest("[data-unpin-node]")) return;
+        activatePinChip();
+      });
+      chip.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          const target = e.target;
+          if (target?.closest("[data-unpin-node]")) return;
+          e.preventDefault();
+          activatePinChip();
         }
       });
     });
@@ -7350,20 +7495,33 @@
             state.trimScope = false;
           }
           state.copiedPromptNotice = false;
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit();
         }
       });
     });
     document.querySelectorAll("[data-focus-person]").forEach((chip) => {
-      chip.addEventListener("click", (e) => {
-        const target = e.target;
-        if (target?.closest("[data-clear-person]")) return;
+      const activatePersonChip = () => {
         const name = chip.getAttribute("data-focus-person");
         if (name) {
           state.selectedAssignee = name;
           state.simulatorMode = "person";
+          state.statusBanner = null;
           renderCockpit();
+        }
+      };
+      chip.addEventListener("click", (e) => {
+        const target = e.target;
+        if (target?.closest("[data-clear-person]")) return;
+        activatePersonChip();
+      });
+      chip.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          const target = e.target;
+          if (target?.closest("[data-clear-person]")) return;
+          e.preventDefault();
+          activatePersonChip();
         }
       });
     });
@@ -7374,6 +7532,7 @@
         if (name && state.assigneeOverrides[name]) {
           delete state.assigneeOverrides[name];
           state.copiedPromptNotice = false;
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit();
         }
@@ -7389,6 +7548,7 @@
         state.decoupleBlockingEdges = false;
         state.trimScope = false;
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
       });
@@ -7452,14 +7612,38 @@
       });
     });
     document.querySelectorAll("[data-select-node]").forEach((row) => {
-      row.addEventListener("click", () => {
+      const activateRow = () => {
         const key = row.getAttribute("data-select-node");
         if (key) {
           switchSelectedIssue(key);
           state.simulatorMode = "issue";
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit();
           scrollDagToSelectedNode(true);
+        }
+      };
+      row.addEventListener("click", activateRow);
+      row.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          activateRow();
+        }
+      });
+    });
+    document.querySelectorAll(".info-tooltip-wrap .info-badge").forEach((badge) => {
+      badge.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const wrap = badge.closest(".info-tooltip-wrap");
+        if (!wrap) return;
+        const willOpen = !wrap.classList.contains("is-open");
+        document.querySelectorAll(".info-tooltip-wrap.is-open").forEach((openEl) => {
+          openEl.classList.remove("is-open");
+          openEl.querySelector(".info-badge")?.setAttribute("aria-expanded", "false");
+        });
+        if (willOpen) {
+          wrap.classList.add("is-open");
+          badge.setAttribute("aria-expanded", "true");
         }
       });
     });
@@ -7477,6 +7661,7 @@
           };
         }
         state.copiedPromptNotice = false;
+        state.statusBanner = null;
         recomputeSimulation();
         renderCockpit();
       });
@@ -7487,6 +7672,7 @@
           const nextMode = btn.getAttribute("data-sim-mode");
           if (nextMode && nextMode !== state.simulatorMode) {
             state.simulatorMode = nextMode;
+            state.statusBanner = null;
             if (nextMode === "person" && !state.selectedAssignee) {
               state.selectedAssignee = pickDefaultAssignee(state.graph);
             }
@@ -7502,6 +7688,7 @@
           state.delayDays = Number(delaySlider.value);
           syncCurrentNodeToPinIfPinned();
           state.copiedPromptNotice = false;
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit("delay-slider-input");
         });
@@ -7515,6 +7702,7 @@
           state.delayDays = Number(btn.getAttribute("data-preset-delay") ?? 0);
           syncCurrentNodeToPinIfPinned();
           state.copiedPromptNotice = false;
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit();
         });
@@ -7525,6 +7713,7 @@
           state.addDeveloper = !state.addDeveloper;
           syncCurrentNodeToPinIfPinned();
           state.copiedPromptNotice = false;
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit();
         });
@@ -7535,6 +7724,7 @@
           state.decoupleBlockingEdges = !state.decoupleBlockingEdges;
           syncCurrentNodeToPinIfPinned();
           state.copiedPromptNotice = false;
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit();
         });
@@ -7545,6 +7735,7 @@
           state.trimScope = !state.trimScope;
           syncCurrentNodeToPinIfPinned();
           state.copiedPromptNotice = false;
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit();
         });
@@ -7555,6 +7746,7 @@
           if (name) {
             state.selectedAssignee = name;
             state.copiedPromptNotice = false;
+            state.statusBanner = null;
             renderCockpit();
           }
         });
@@ -7567,6 +7759,7 @@
           const pOv = getOrCreateAssigneeOverride(state.selectedAssignee);
           pOv.unavailableDays = Number(ptoSlider.value);
           state.copiedPromptNotice = false;
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit("person-pto-slider-input");
         });
@@ -7579,6 +7772,7 @@
           const pOv = getOrCreateAssigneeOverride(state.selectedAssignee);
           pOv.unavailableDays = Number(btn.getAttribute("data-preset-pto") ?? 0);
           state.copiedPromptNotice = false;
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit();
         });
@@ -7589,6 +7783,7 @@
           const pOv = getOrCreateAssigneeOverride(state.selectedAssignee);
           pOv.reassignBottleneck = !pOv.reassignBottleneck;
           state.copiedPromptNotice = false;
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit();
         });
@@ -7599,6 +7794,7 @@
           const pOv = getOrCreateAssigneeOverride(state.selectedAssignee);
           pOv.serializeParallelWork = !pOv.serializeParallelWork;
           state.copiedPromptNotice = false;
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit();
         });
@@ -7609,6 +7805,7 @@
           const pOv = getOrCreateAssigneeOverride(state.selectedAssignee);
           pOv.pairOnTopBlocker = !pOv.pairOnTopBlocker;
           state.copiedPromptNotice = false;
+          state.statusBanner = null;
           recomputeSimulation();
           renderCockpit();
         });
@@ -7619,6 +7816,7 @@
         btn.addEventListener("click", () => {
           const idx = Number(btn.getAttribute("data-epoch-idx") ?? 2);
           state.selectedEpochIndex = idx;
+          state.statusBanner = null;
           const ep = state.activeSim.timeMachineEpochs[idx];
           if (ep) {
             state.scrubberDayOffset = ep.dayOffset;
@@ -7633,6 +7831,7 @@
         tmSlider.addEventListener("input", () => {
           const val = Number(tmSlider.value);
           state.scrubberDayOffset = val;
+          state.statusBanner = null;
           let bestIdx = 0;
           let bestDist = Infinity;
           state.activeSim.timeMachineEpochs.forEach((ep, idx) => {
@@ -7658,21 +7857,26 @@
         await loadJiraProjectGraph(state.graph.projectKey);
       });
     }
+    const triggerCreateRealJiraIssues = async () => {
+      state.statusBanner = `Creating linked issues in Jira project ${state.graph.projectKey} via REST API\u2026`;
+      renderCockpit();
+      const res = await invokeForgeResolver("createRealJiraIssues", { projectKey: state.graph.projectKey });
+      if (res?.graph && res.graph.nodes.length >= 1) {
+        state.graph = res.graph;
+        state.selectedNodeKey = res.graph.nodes[0].key;
+        state.selectedAssignee = pickDefaultAssignee(state.graph);
+        recomputeSimulation();
+      }
+      state.statusBanner = res?.seedReport?.message ?? `Synced issues for project ${state.graph.projectKey}.`;
+      renderCockpit();
+    };
     const btnCreateIssues = document.getElementById("btn-create-jira-issues");
     if (btnCreateIssues) {
-      btnCreateIssues.addEventListener("click", async () => {
-        state.statusBanner = `Creating linked issues in Jira project ${state.graph.projectKey} via REST API\u2026`;
-        renderCockpit();
-        const res = await invokeForgeResolver("createRealJiraIssues", { projectKey: state.graph.projectKey });
-        if (res?.graph && res.graph.nodes.length >= 1) {
-          state.graph = res.graph;
-          state.selectedNodeKey = res.graph.nodes[0].key;
-          recomputeSimulation();
-        }
-        state.statusBanner = res?.seedReport?.message ?? `Synced issues for project ${state.graph.projectKey}.`;
-        renderCockpit();
-      });
+      btnCreateIssues.addEventListener("click", triggerCreateRealJiraIssues);
     }
+    document.querySelectorAll('[data-action="seed-empty-jira"]').forEach((btn) => {
+      btn.addEventListener("click", triggerCreateRealJiraIssues);
+    });
     const btnBottleneck = document.getElementById("btn-jump-bottleneck");
     if (btnBottleneck) {
       btnBottleneck.addEventListener("click", () => {
@@ -7796,7 +8000,22 @@
       });
     });
   }
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    if (target?.closest(".info-tooltip-wrap")) return;
+    document.querySelectorAll(".info-tooltip-wrap.is-open").forEach((openEl) => {
+      openEl.classList.remove("is-open");
+      openEl.querySelector(".info-badge")?.setAttribute("aria-expanded", "false");
+    });
+  });
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      document.querySelectorAll(".info-tooltip-wrap.is-open").forEach((openEl) => {
+        openEl.classList.remove("is-open");
+        openEl.querySelector(".info-badge")?.setAttribute("aria-expanded", "false");
+      });
+      return;
+    }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const activeEl = document.activeElement;
     const tag = activeEl?.tagName?.toUpperCase();
@@ -7813,6 +8032,7 @@
     if (!nextKey || nextKey === state.selectedNodeKey) return;
     switchSelectedIssue(nextKey);
     state.simulatorMode = "issue";
+    state.statusBanner = null;
     recomputeSimulation();
     renderCockpit();
     scrollDagToSelectedNode(true);

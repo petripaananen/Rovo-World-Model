@@ -74,7 +74,7 @@ To ship with confidence, engineering teams need a **Causal Project World Model (
 | :--- | :--- |
 | [`manifest.yml`](./manifest.yml) | Atlassian Forge app manifest (`nodejs22.x`, `jira:projectPage`, `rovo:agent`, `rovo:skill`, `rovo:mcp`, `action`, `webtrigger`, least-privilege scopes) |
 | [`src/index.ts`](./src/index.ts) | Main Forge entrypoint exporting `uiResolverHandler`, Rovo action handlers, and `mcpWebtriggerHandler` |
-| [`src/engine/`](./src/engine) | Zero-dependency causal DAG builder (`dag.ts`), CRN Monte Carlo simulator (`simulator.ts`), types (`types.ts`), and 39 unit/regression tests ([`engine.test.ts`](./src/engine/__tests__/engine.test.ts)) |
+| [`src/engine/`](./src/engine) | Zero-dependency causal DAG builder (`dag.ts`), CRN Monte Carlo simulator (`simulator.ts`), types (`types.ts`), and 44 unit/regression tests ([`engine.test.ts`](./src/engine/__tests__/engine.test.ts)) |
 | [`src/twg/`](./src/twg) | Jira REST + Teamwork Graph GraphQL extractor (`graphFetcher.ts`, `parseTeamworkGraphEdges`) and synthetic/live seeder (`syntheticSeeder.ts`) |
 | [`src/rovo/`](./src/rovo) | Rovo action handlers (`actions.ts`: `simulateDelayImpact`, `analyzeCriticalPath`, `seedDemoScenario`) with `cloudId` propagation |
 | [`src/mcp/`](./src/mcp) | JSON-RPC 2.0 MCP webtrigger server (`server.ts`) and browser-safe tool schema manifest (`manifest.ts`) |
@@ -159,7 +159,7 @@ npm install
 # 2. Typecheck root TypeScript + bundle Custom UI (static/ui/build/)
 npm run build
 
-# 3. Run unit & regression test suite (39 tests)
+# 3. Run unit & regression test suite (44 tests)
 npm test
 
 # 4. Lint Forge manifest and Rovo skills

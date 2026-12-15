@@ -9,6 +9,7 @@
  * - Step 3: Teamwork Graph Goals & Inspector Tabs (`Impacted Issues`, `Top Blockers`, `Math & MCP Spec`).
  */
 
+import { addCalendarDays } from '../../../../src/engine/dag';
 import {
   AssigneeInterventionOverride,
   CausalGraph,
@@ -17,6 +18,7 @@ import {
   SimulationResult,
 } from '../../../../src/engine/types';
 import { MCP_TOOLS_MANIFEST } from '../../../../src/mcp/manifest';
+import { evaluateNodeTemporalState } from './TimelineScrubber';
 import {
   escapeHtmlText,
   formatFriendlyDate,
@@ -24,6 +26,7 @@ import {
   renderDragHandleBadge,
   renderInfoTooltip,
   renderJiraStatusLozenge,
+  resolveSubtaskProgress,
 } from './tooltip';
 
 export interface ScenarioPanelProps {
@@ -42,6 +45,7 @@ export interface ScenarioPanelProps {
   assigneeOverrides: Record<string, AssigneeInterventionOverride>;
   activeRightTab: 'cascade' | 'bottlenecks' | 'governance' | 'rovo-mcp';
   copiedPromptNotice: boolean;
+  scrubberDayOffset?: number;
 }
 
 function summarizeNodeOverride(ov: NodeInterventionOverride): string {
@@ -211,7 +215,7 @@ function renderTabBody(props: ScenarioPanelProps): string {
         const signStr = d.shiftDays > 0 ? `+${d.shiftDays}d` : `${d.shiftDays}d`;
         const lozClass = d.shiftDays > 0 ? 'jira-lozenge-danger' : 'jira-lozenge-done';
         return `
-          <tr data-select-node="${escapeHtmlText(d.key)}" class="clickable-row" title="Click to inspect ${escapeHtmlText(d.key)} (${escapeHtmlText(d.summary)})">
+          <tr data-select-node="${escapeHtmlText(d.key)}" tabindex="0" role="button" class="clickable-row" title="Click to inspect ${escapeHtmlText(d.key)} (${escapeHtmlText(d.summary)})">
             <td><strong class="jira-issue-key">${escapeHtmlText(d.key)}</strong></td>
             <td>${escapeHtmlText(d.summary.slice(0, 30))}${d.summary.length > 30 ? '…' : ''}</td>
             <td>${formatFriendlyDate(d.intervenedP85Date)}</td>
@@ -241,7 +245,7 @@ function renderTabBody(props: ScenarioPanelProps): string {
       .slice(0, 5)
       .map(
         (b, idx) => `
-        <div class="bottleneck-item" data-select-node="${escapeHtmlText(b.key)}" title="Click to select ${escapeHtmlText(b.key)} | Ripple Weight: ${b.downstreamRippleWeight}">
+        <div class="bottleneck-item" data-select-node="${escapeHtmlText(b.key)}" tabindex="0" role="button" title="Click to select ${escapeHtmlText(b.key)} | Ripple Weight: ${b.downstreamRippleWeight}">
           <div class="bottleneck-row-top">
             <span>
               <strong class="text-brand">#${idx + 1} ${escapeHtmlText(b.key)}</strong>
@@ -407,7 +411,7 @@ function renderTabBody(props: ScenarioPanelProps): string {
           💡 <strong>Triage Advice:</strong> ${escapeHtmlText(primaryActionRec)}
         </div>
         <div class="gov-stat-row">
-          <span title="Estimated hours of downstream code/interface rework if this issue changes late">Rework Risk: <strong class="text-warning">~${activeSim.estimatedReworkHours} hrs</strong></span>
+          <span title="Estimated hours of downstream code/interface rework if this issue changes late">Rework Risk: <strong class="text-warning">≈ ${Math.max(0, Number(activeSim.estimatedReworkHours ?? 0)).toFixed(1)} hrs</strong></span>
           <span title="Worst-case finish date across the 5% most delayed scenarios">Worst-Case Date: <strong class="text-danger">${formatFriendlyDate(activeSim.cvar95Date, true)}</strong></span>
         </div>
       </div>
@@ -469,7 +473,10 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
           </div>
           <div class="intervention-box">
             <div class="empty-tab-notice">
-              Project <strong>${escapeHtmlText(graph.projectName)}</strong> has 0 issues yet. Click <strong>+ Add Sample Issues</strong> in the top bar to populate linked Jira tasks and start running What-If simulations.
+              Project <strong>${escapeHtmlText(graph.projectName)}</strong> has 0 issues yet. Click <strong>+ Add Sample Issues</strong> to populate linked Jira tasks and start running What-If simulations.
+              <div class="empty-cta-wrap">
+                <button type="button" class="btn btn-primary" data-action="seed-empty-jira">+ Add Sample Issues</button>
+              </div>
             </div>
           </div>
         </div>
@@ -538,12 +545,24 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
         : 'Low';
 
   const assigneeInitials = getInitials(selectedNode.assignee);
-  const doneSub = selectedNode.subtaskDoneCount ?? 0;
-  const totalSub = selectedNode.subtaskTotalCount ?? 4;
-  const progPct =
-    selectedNode.subtaskProgressPct ??
-    selectedStat?.completionStepPct ??
-    (selectedNode.status === 'Done' ? 100 : selectedNode.status === 'In Progress' ? 50 : 0);
+  const { doneSub, totalSub, progPct } = resolveSubtaskProgress(
+    selectedNode,
+    selectedStat
+  );
+  const scrubberOffset = props.scrubberDayOffset ?? 0;
+  const scrubbedDateStr =
+    scrubberOffset !== 0
+      ? addCalendarDays(graph.referenceDate, scrubberOffset)
+      : '';
+  const scrubbedTemporalState =
+    scrubberOffset !== 0
+      ? evaluateNodeTemporalState(
+          selectedNode,
+          selectedStat,
+          scrubberOffset,
+          totalStackedCount > 0
+        )
+      : null;
 
   const isTopBlocker =
     activeSim.topBottlenecks.slice(0, 3).some((b) => b.key === selectedNode.key) ||
@@ -643,7 +662,7 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
       const activeCls =
         simulatorMode === 'issue' && key === selectedNodeKey ? 'active' : '';
       return `
-        <div class="scenario-chip ${activeCls}" data-focus-pin="${escapeHtmlText(key)}" title="Click to edit pinned scenario for ${escapeHtmlText(key)}">
+        <div class="scenario-chip ${activeCls}" data-focus-pin="${escapeHtmlText(key)}" tabindex="0" role="button" title="Click to edit pinned scenario for ${escapeHtmlText(key)}">
           <span class="scenario-chip-label">${badgeNum} ${escapeHtmlText(key)}: ${escapeHtmlText(summarizeNodeOverride(ov))}</span>
           <button type="button" class="scenario-chip-remove" data-unpin-node="${escapeHtmlText(key)}" title="Remove ${escapeHtmlText(key)} from scenario stack">×</button>
         </div>
@@ -658,7 +677,7 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
       const activeCls =
         simulatorMode === 'person' && name === currentPersonName ? 'active' : '';
       return `
-        <div class="scenario-chip person-chip ${activeCls}" data-focus-person="${escapeHtmlText(name)}" title="Click to edit person capacity scenario for ${escapeHtmlText(name)}">
+        <div class="scenario-chip person-chip ${activeCls}" data-focus-person="${escapeHtmlText(name)}" tabindex="0" role="button" title="Click to edit person capacity scenario for ${escapeHtmlText(name)}">
           <span class="scenario-chip-label">👤 ${escapeHtmlText(shortName)}: ${escapeHtmlText(summarizeAssigneeOverride(aOv))}</span>
           <button type="button" class="scenario-chip-remove" data-clear-person="${escapeHtmlText(name)}" title="Remove ${escapeHtmlText(name)} from scenario stack">×</button>
         </div>
@@ -666,10 +685,12 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
     })
     .join('');
 
+  const canPinCurrent = isCurrentPinned || hasCurrentNodeMod;
+
   const stackBarHtml = `
     <div class="scenario-stack-bar">
       <div class="scenario-stack-header">
-        <span>Active Scenario Stack (${pinnedEntries.length + activePersonEntries.length})</span>
+        <span>Active Scenario Stack (${totalStackedCount})</span>
         <div class="scenario-stack-actions">
           ${
             simulatorMode === 'issue'
@@ -677,7 +698,14 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
                    type="button"
                    class="btn-pin-issue ${isCurrentPinned ? 'is-pinned' : ''}"
                    id="btn-pin-current-issue"
-                   title="${isCurrentPinned ? 'Unpin this issue from the multi-issue scenario stack' : 'Lock this issue into Active Scenario Stack so you can tweak other issues simultaneously'}"
+                   ${!canPinCurrent ? 'disabled aria-disabled="true"' : ''}
+                   title="${
+                     isCurrentPinned
+                       ? 'Unpin this issue from the multi-issue scenario stack'
+                       : canPinCurrent
+                         ? 'Lock this issue into Active Scenario Stack so you can tweak other issues simultaneously'
+                         : 'Adjust schedule or toggle a mitigation first to pin this issue'
+                   }"
                  >
                    ${isCurrentPinned ? `✓ Pinned (${circledNums[pinRank - 1] ?? `#${pinRank}`})` : `📌 Pin ${escapeHtmlText(selectedNode.key)}`}
                  </button>`
@@ -734,7 +762,14 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
           <span class="node-key-tag">${escapeHtmlText(selectedNode.key)}</span>
           ${shapeTaxonomyBadge}
         </div>
-        ${renderJiraStatusLozenge(selectedNode.status)}
+        <div class="node-banner-actions">
+          ${renderJiraStatusLozenge(selectedNode.status)}
+          ${
+            scrubbedTemporalState
+              ? `<span class="jira-lozenge jira-lozenge-neutral" title="Projected status on scrubbed timeline date ${formatFriendlyDate(scrubbedDateStr, true)}">${escapeHtmlText(formatFriendlyDate(scrubbedDateStr))}: ${escapeHtmlText(scrubbedTemporalState)}</span>`
+              : ''
+          }
+        </div>
       </div>
       <div class="node-summary-text">${escapeHtmlText(selectedNode.summary)}</div>
       <div class="node-subtask-bar-wrap" title="Overall Issue / Epic Sub-task Completion: ${doneSub}/${totalSub} Sub-tasks (${progPct}%)">
@@ -793,6 +828,8 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
         value="${delayDays}"
         class="delay-range-input"
         id="delay-slider-input"
+        aria-label="Schedule change in days"
+        aria-valuetext="${escapeHtmlText(delaySignLabel)}"
       />
       <div class="preset-row">
         ${[-5, -3, 0, 5, 10, 18, 30]
@@ -934,6 +971,8 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
         value="${ptoDays}"
         class="delay-range-input"
         id="person-pto-slider-input"
+        aria-label="Assignee unavailability in days"
+        aria-valuetext="${escapeHtmlText(ptoSignLabel)}"
       />
       <div class="preset-row">
         ${[-3, 0, 2, 5, 10, 15]
@@ -996,6 +1035,8 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
           <div class="sim-mode-switcher" role="tablist" aria-label="Simulation target mode">
             <button
               type="button"
+              role="tab"
+              aria-selected="${simulatorMode === 'issue' ? 'true' : 'false'}"
               class="sim-mode-btn ${simulatorMode === 'issue' ? 'active' : ''}"
               data-sim-mode="issue"
             >
@@ -1003,6 +1044,8 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected="${simulatorMode === 'person' ? 'true' : 'false'}"
               class="sim-mode-btn ${simulatorMode === 'person' ? 'active' : ''}"
               data-sim-mode="person"
             >
@@ -1026,13 +1069,13 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
             </div>
 
             <div class="mc-bell-curve-wrap" title="500-Run Monte Carlo Release Probability Curve (Likely Finish / Target Commit Date / Safe Buffer Date)">
-              <svg width="100%" height="52" viewBox="0 0 280 52" class="mc-bell-svg">
-                <path d="M 8 48 C 60 48, ${Math.max(40, simP85X - 45)} 8, ${simP85X - 14} 8 C ${simP85X + 18} 8, 235 48, 272 48 Z" fill="${bellFill}" />
-                <path d="M 8 48 C 60 48, ${Math.max(40, simP85X - 45)} 8, ${simP85X - 14} 8 C ${simP85X + 18} 8, 235 48, 272 48" fill="none" stroke="${bellStroke}" stroke-width="2" />
-                <line x1="${baseP50X}" y1="8" x2="${baseP50X}" y2="48" stroke="#64748B" stroke-width="1.3" stroke-dasharray="3 2" />
-                <line x1="${simP85X}" y1="5" x2="${simP85X}" y2="48" stroke="${bellStroke}" stroke-width="2" />
-                <rect x="8" y="3" width="104" height="16" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" />
-                <text x="60" y="14" text-anchor="middle" fill="${bellStroke}" font-size="9.5" font-weight="700">Target: ${escapeHtmlText(formatFriendlyDate(activeSim.p85Date))}</text>
+              <svg width="100%" height="44" viewBox="0 0 280 44" class="mc-bell-svg">
+                <path d="M 8 40 C 60 40, ${Math.max(40, simP85X - 45)} 7, ${simP85X - 14} 7 C ${simP85X + 18} 7, 235 40, 272 40 Z" fill="${bellFill}" />
+                <path d="M 8 40 C 60 40, ${Math.max(40, simP85X - 45)} 7, ${simP85X - 14} 7 C ${simP85X + 18} 7, 235 40, 272 40" fill="none" stroke="${bellStroke}" stroke-width="2" />
+                <line x1="${baseP50X}" y1="7" x2="${baseP50X}" y2="40" stroke="#64748B" stroke-width="1.3" stroke-dasharray="3 2" />
+                <line x1="${simP85X}" y1="4" x2="${simP85X}" y2="40" stroke="${bellStroke}" stroke-width="2" />
+                <rect x="8" y="2" width="104" height="16" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" />
+                <text x="60" y="13" text-anchor="middle" fill="${bellStroke}" font-size="9.5" font-weight="700">Target: ${escapeHtmlText(formatFriendlyDate(activeSim.p85Date))}</text>
               </svg>
             </div>
 
@@ -1067,7 +1110,11 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
                     <div class="dist-compare-label">
                       <strong>${escapeHtmlText(row.label)}</strong>
                       <span>
-                        ${formatFriendlyDate(row.baseDate)} → <strong>${formatFriendlyDate(row.intDate)}</strong> ${diffBadge}
+                        ${
+                          row.baseDate === row.intDate && Math.abs(diff) > 0
+                            ? `<strong>${formatFriendlyDate(row.intDate)}</strong> ${diffBadge} <span class="text-muted">buffer</span>`
+                            : `${formatFriendlyDate(row.baseDate)} → <strong>${formatFriendlyDate(row.intDate)}</strong> ${diffBadge}`
+                        }
                       </span>
                     </div>
                     <svg width="100%" height="14" class="dual-bar-svg">
@@ -1081,25 +1128,30 @@ export function renderScenarioPanel(props: ScenarioPanelProps): string {
               })
               .join('')}
 
-            <button class="btn btn-primary btn-rovo-copy" id="btn-copy-rovo-prompt" title="Copy prompt for @Rovo-World-Model Agent in Rovo Chat">
+            <button type="button" class="btn btn-primary btn-rovo-copy" id="btn-copy-rovo-prompt" title="Copy prompt for @Rovo-World-Model Agent in Rovo Chat">
               ${copiedPromptNotice ? '✓ Copied Prompt for @Rovo-World-Model Agent!' : '✨ Ask @Rovo-World-Model Agent'}
             </button>
+            ${
+              copiedPromptNotice
+                ? `<div class="rovo-copy-inline-note" role="status">Prompt copied — open <strong>Rovo Chat</strong> in Jira and paste to ask <code>@Rovo-World-Model Agent</code>.</div>`
+                : ''
+            }
           </div>
         </div>
 
         <!-- Unified Inspector Tabs Section -->
         <div class="scenario-inspector-section">
-          <div class="tab-bar">
-            <button class="tab-btn ${activeRightTab === 'cascade' ? 'active' : ''}" data-tab="cascade">
+          <div class="tab-bar" role="tablist" aria-label="Scenario inspector tabs">
+            <button type="button" role="tab" aria-selected="${activeRightTab === 'cascade' ? 'true' : 'false'}" class="tab-btn ${activeRightTab === 'cascade' ? 'active' : ''}" data-tab="cascade">
               Impacted (${activeSim.blastRadiusNodes.length})
             </button>
-            <button class="tab-btn ${activeRightTab === 'bottlenecks' ? 'active' : ''}" data-tab="bottlenecks">
+            <button type="button" role="tab" aria-selected="${activeRightTab === 'bottlenecks' ? 'true' : 'false'}" class="tab-btn ${activeRightTab === 'bottlenecks' ? 'active' : ''}" data-tab="bottlenecks">
               Blockers (${activeSim.topBottlenecks.length})
             </button>
-            <button class="tab-btn ${activeRightTab === 'governance' ? 'active' : ''}" data-tab="governance">
+            <button type="button" role="tab" aria-selected="${activeRightTab === 'governance' ? 'true' : 'false'}" class="tab-btn ${activeRightTab === 'governance' ? 'active' : ''}" data-tab="governance">
               Delivery Health
             </button>
-            <button class="tab-btn ${activeRightTab === 'rovo-mcp' ? 'active' : ''}" data-tab="rovo-mcp">
+            <button type="button" role="tab" aria-selected="${activeRightTab === 'rovo-mcp' ? 'true' : 'false'}" class="tab-btn ${activeRightTab === 'rovo-mcp' ? 'active' : ''}" data-tab="rovo-mcp">
               AI Action Plan
             </button>
           </div>

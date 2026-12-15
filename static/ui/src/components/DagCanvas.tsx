@@ -31,6 +31,7 @@ import {
   getInitials,
   renderDragHandleBadge,
   renderInfoTooltip,
+  resolveSubtaskProgress,
   sanitizeHexColor,
 } from './tooltip';
 
@@ -359,8 +360,8 @@ export function renderDagCanvas(props: DagCanvasProps): string {
             <line x1="178" y1="158" x2="${svgWidth - 14}" y2="158" stroke="#CBD5E1" stroke-width="1.25" stroke-dasharray="6 6" />
             <line x1="178" y1="310" x2="${svgWidth - 14}" y2="310" stroke="#CBD5E1" stroke-width="1.25" stroke-dasharray="6 6" />
 
-            <circle cx="24" cy="${yMid - 58}" r="3.5" fill="#64748B" />
-            <text x="33" y="${yMid - 55}" fill="#64748B" font-size="9.5" font-weight="800" letter-spacing="0.05em">
+            <circle cx="24" cy="${yMid - 58}" r="3.5" fill="#475569" />
+            <text x="33" y="${yMid - 55}" fill="#475569" font-size="9.5" font-weight="800" letter-spacing="0.05em">
               JIRA TEAM STATUS
             </text>
 
@@ -381,10 +382,10 @@ export function renderDagCanvas(props: DagCanvasProps): string {
               ${teamNodes.length} Issues · ${doneCount}/${teamNodes.length} Done
             </text>
 
-            <text x="20" y="${yMid + 58}" fill="#64748B" font-size="9.5" font-weight="600">
+            <text x="20" y="${yMid + 58}" fill="#475569" font-size="9.5" font-weight="600">
               Set Jira Team field or
             </text>
-            <text x="20" y="${yMid + 72}" fill="#64748B" font-size="9.5" font-weight="600">
+            <text x="20" y="${yMid + 72}" fill="#475569" font-size="9.5" font-weight="600">
               team: label to split rows
             </text>
           </g>
@@ -402,7 +403,7 @@ export function renderDagCanvas(props: DagCanvasProps): string {
             fill="${accentColor}" />
 
           <circle cx="24" cy="${yMid - 36}" r="3.5" fill="${accentColor}" />
-          <text x="33" y="${yMid - 33}" fill="#64748B" font-size="9.5" font-weight="800" letter-spacing="0.05em">
+          <text x="33" y="${yMid - 33}" fill="#475569" font-size="9.5" font-weight="800" letter-spacing="0.05em">
             ${isUnassignedTeam ? 'UNASSIGNED TEAM' : 'TEAM SWIMLANE'}
           </text>
 
@@ -529,8 +530,11 @@ export function renderDagCanvas(props: DagCanvasProps): string {
     }
   }
 
-  const goalNodesAndEdges = goalsToRender
-    .map((goal, gIdx) => {
+  const goalNodesAndEdges =
+    graph.nodes.length === 0
+      ? ''
+      : goalsToRender
+          .map((goal, gIdx) => {
       const targetLaneIdx = Math.min(activeTeams.length - 1, gIdx % activeTeams.length);
       const yTopBand = targetLaneIdx * laneHeight + 6;
       const goalY =
@@ -635,25 +639,12 @@ export function renderDagCanvas(props: DagCanvasProps): string {
       if (isIntervenedOrigin) groupClass += ' intervened-origin';
       if (isPersonHighlighted) groupClass += ' person-highlighted';
 
-      // Sub-task / Epic completion metrics (Concept 1 node presentation)
-      const totalSub =
-        node.subtaskTotalCount ??
-        Math.max(3, Math.min(8, Math.round(node.baseEstimateDays)));
-      let doneSub = node.subtaskDoneCount ?? 0;
-      let progPct = node.subtaskProgressPct ?? stat?.completionStepPct ?? 0;
-
-      if (temporalState === 'Done') {
-        doneSub = totalSub;
-        progPct = 100;
-      } else if (temporalState === 'In Progress' && progPct === 0) {
-        doneSub = Math.max(1, Math.round(totalSub * 0.67));
-        progPct = Math.round((doneSub / totalSub) * 100);
-      } else if (temporalState === 'At Risk / Blocked' && progPct === 0) {
-        doneSub = Math.max(1, Math.round(totalSub * 0.4));
-        progPct = Math.round((doneSub / totalSub) * 100);
-      } else if (doneSub === 0 && progPct > 0 && totalSub > 1) {
-        doneSub = Math.min(totalSub - 1, Math.max(1, Math.round((progPct / 100) * totalSub)));
-      }
+      // Sub-task / Epic completion metrics (shared consistent helper)
+      const { doneSub, totalSub, progPct } = resolveSubtaskProgress(
+        node,
+        stat,
+        temporalState
+      );
 
       const avatarInitials = getInitials(node.assignee);
       const avatarBg = getAvatarColor(node.assignee);
@@ -762,16 +753,22 @@ export function renderDagCanvas(props: DagCanvasProps): string {
         `;
       }
 
+      const nodeAriaLabel = `${isDiamondGate ? `Gate: ${node.key}` : node.key} — ${node.summary} (${hoverStateLabel} · ${shapeType}, Assignee: ${node.assignee})`;
+
       // SHAPE 3: ◆ DIAMOND STAGE GATE
       if (isDiamondGate) {
         const shortGateTitle =
-          node.summary.length > 14
-            ? `${node.summary.slice(0, 13)}…`
+          node.summary.length > 12
+            ? `${node.summary.slice(0, 11)}…`
             : node.summary;
         const diamondStroke = isSelected ? '#0C66E4' : '#5B21B6';
         return `
           <g
             class="${groupClass}"
+            tabindex="0"
+            role="button"
+            aria-pressed="${isSelected ? 'true' : 'false'}"
+            aria-label="${escapeHtmlText(nodeAriaLabel)}"
             data-node-key="${escapeHtmlText(node.key)}"
             data-node-x="${pos.x}"
             data-node-hover="${escapeHtmlText(hoverJson)}"
@@ -779,28 +776,29 @@ export function renderDagCanvas(props: DagCanvasProps): string {
           >
             ${
               isSelected || isPersonHighlighted || pinIndex >= 0
-                ? `<polygon points="0,-54 54,0 0,54 -54,0" fill="none" stroke="${
+                ? `<polygon points="0,-58 66,0 0,58 -66,0" fill="none" stroke="${
                     pinIndex >= 0 ? '#6D28D9' : isPersonHighlighted ? '#0284C7' : '#0C66E4'
                   }" stroke-width="3" stroke-dasharray="${isPersonHighlighted && !isSelected ? '5 3' : '4 3'}" />`
                 : ''
             }
-            <polygon points="0,-48 48,0 0,48 -48,0" fill="#7C3AED" stroke="${diamondStroke}" stroke-width="2.5" stroke-linejoin="round" />
+            <polygon points="0,-52 60,0 0,52 -60,0" fill="#7C3AED" stroke="${diamondStroke}" stroke-width="2.5" stroke-linejoin="round" />
             <!-- Top small diamond badge -->
-            <polygon points="0,-34 7,-27 0,-20 -7,-27" fill="#EDE9FE" />
-            <polygon points="0,-30 3.5,-27 0,-24 -3.5,-27" fill="#6D28D9" />
-            <!-- Gate label -->
-            <text x="0" y="-8" text-anchor="middle" fill="#FFFFFF" font-size="10.5" font-weight="800">
-              Gate: ${escapeHtmlText(node.key)}
+            <polygon points="0,-39 6,-33 0,-27 -6,-33" fill="#EDE9FE" />
+            <polygon points="0,-36 3,-33 0,-30 -3,-33" fill="#6D28D9" />
+            <!-- High-contrast Key Pill inside widest center band -->
+            <rect x="-42" y="-21" width="84" height="17" rx="8.5" fill="#4C1D95" stroke="#DDD6FE" stroke-width="1" />
+            <text x="0" y="-9.5" text-anchor="middle" fill="#FFFFFF" font-size="9.5" font-weight="800">
+              ◆ ${escapeHtmlText(node.key)}
             </text>
-            <text x="0" y="5" text-anchor="middle" fill="#EDE9FE" font-size="9" font-weight="600">
+            <text x="0" y="7" text-anchor="middle" fill="#FFFFFF" font-size="8.8" font-weight="600">
               ${escapeHtmlText(shortGateTitle)}
             </text>
             <!-- Responsible Lead Avatar Circle -->
-            <circle cx="0" cy="21" r="11.5" fill="${avatarBg}" stroke="#FFFFFF" stroke-width="1.8" />
-            <text x="0" y="25" text-anchor="middle" fill="#FFFFFF" font-size="9.5" font-weight="800">
+            <circle cx="0" cy="24" r="10.5" fill="${avatarBg}" stroke="#FFFFFF" stroke-width="1.8" />
+            <text x="0" y="28" text-anchor="middle" fill="#FFFFFF" font-size="9" font-weight="800">
               ${escapeHtmlText(avatarInitials)}
             </text>
-            <circle cx="8" cy="29" r="3.5" fill="#10B981" stroke="#FFFFFF" stroke-width="1" />
+            <circle cx="8" cy="31" r="3.2" fill="#10B981" stroke="#FFFFFF" stroke-width="1" />
             ${shiftBadge}
           </g>
         `;
@@ -820,6 +818,10 @@ export function renderDagCanvas(props: DagCanvasProps): string {
         return `
           <g
             class="${groupClass}"
+            tabindex="0"
+            role="button"
+            aria-pressed="${isSelected ? 'true' : 'false'}"
+            aria-label="${escapeHtmlText(nodeAriaLabel)}"
             data-node-key="${escapeHtmlText(node.key)}"
             data-node-x="${pos.x}"
             data-node-hover="${escapeHtmlText(hoverJson)}"
@@ -846,7 +848,7 @@ export function renderDagCanvas(props: DagCanvasProps): string {
             <text x="0" y="-10" text-anchor="middle" fill="#FFFFFF" font-size="11.5" font-weight="800">
               ${escapeHtmlText(node.key)}
             </text>
-            <text x="0" y="2" text-anchor="middle" fill="#FFE4E6" font-size="9.2" font-weight="600">
+            <text x="0" y="2" text-anchor="middle" fill="#FFFFFF" font-size="9.2" font-weight="600">
               ${escapeHtmlText(shortHexTitle)}
             </text>
 
@@ -864,7 +866,7 @@ export function renderDagCanvas(props: DagCanvasProps): string {
       // SHAPE 1: ● CIRCLE STANDARD TASK / EPIC WITH SUB-TASK PROGRESS RING & ASSIGNEE AVATAR
       const radius = 44;
       const circumference = Number((2 * Math.PI * radius).toFixed(1)); // ~276.5
-      const visualPct = Math.max(18, progPct);
+      const visualPct = progPct <= 0 ? 0 : Math.max(10, progPct);
       const arcFilled = Number(((visualPct / 100) * circumference).toFixed(1));
 
       const isHighRiskCircle = isInBlast && rippleShift > 0;
@@ -887,6 +889,10 @@ export function renderDagCanvas(props: DagCanvasProps): string {
       return `
         <g
           class="${groupClass}"
+          tabindex="0"
+          role="button"
+          aria-pressed="${isSelected ? 'true' : 'false'}"
+          aria-label="${escapeHtmlText(nodeAriaLabel)}"
           data-node-key="${escapeHtmlText(node.key)}"
           data-node-x="${pos.x}"
           data-node-hover="${escapeHtmlText(hoverJson)}"
@@ -909,10 +915,14 @@ export function renderDagCanvas(props: DagCanvasProps): string {
           }
           <!-- Base Circle Track -->
           <circle r="${radius}" fill="${innerFill}" stroke="${baseRingColor}" stroke-width="6" />
-          <!-- Sub-task / Epic Completion Progress Arc (Rotated from Top) -->
-          <circle r="${radius}" fill="none" stroke="${progressArcColor}" stroke-width="6"
-            stroke-dasharray="${arcFilled} ${circumference}" stroke-linecap="round"
-            transform="rotate(-90)" />
+          ${
+            visualPct > 0
+              ? `<!-- Sub-task / Epic Completion Progress Arc (Rotated from Top) -->
+                 <circle r="${radius}" fill="none" stroke="${progressArcColor}" stroke-width="6"
+                   stroke-dasharray="${arcFilled} ${circumference}" stroke-linecap="round"
+                   transform="rotate(-90)" />`
+              : ''
+          }
 
           <!-- Sub-task Fraction & Completion % -->
           <text x="0" y="-19" text-anchor="middle" fill="#0F172A" font-size="12.5" font-weight="800">
@@ -981,7 +991,7 @@ export function renderDagCanvas(props: DagCanvasProps): string {
       <div class="panel-header">
         <div class="panel-title">
           ${renderDragHandleBadge('dag', 'Issue Dependency Map')}
-          <span class="stage-heading-title">Issue Dependency Map (${escapeHtmlText(graph.projectName)})</span>
+          <span class="stage-heading-title">Issue Dependency Map</span>
           ${renderInfoTooltip(
             'Issue Dependency Map & Jira Team Swimlanes',
             'Swimlanes reflect real Jira Teams configured on your issues (via the Jira Team field or team:<Name> labels). If your Jira project has no teams configured, all issues are shown inside a single unified "No Team Assigned" swimlane without inventing fake teams. ● Circle = Task / Epic | ⬢ Hexagon = Critical Path Blocker | ◆ Diamond = Stage Gate | ▬ Pill = Teamwork Graph Goal.',
@@ -994,12 +1004,13 @@ export function renderDagCanvas(props: DagCanvasProps): string {
             <span class="legend-item"><span class="shape-badge-hex">⬢</span> Blocker</span>
             <span class="legend-item"><span class="shape-badge-diamond">◆</span> Gate</span>
             <span class="legend-item"><span class="shape-badge-pill">▬</span> Goal</span>
+            <span class="dag-hint-pill" title="Hold Shift while clicking issues to pin multiple scenarios, or press [ and ] keys to step through issues">Shift+click: Pin · [ / ]: Step</span>
           </div>
           <div class="dag-pan-buttons">
-            <button class="dag-pan-btn" id="btn-dag-pan-left" title="Scroll dependency map left">◀</button>
+            <button type="button" class="dag-pan-btn" id="btn-dag-pan-left" aria-label="Scroll dependency map left" title="Scroll dependency map left">◀</button>
             <select id="dag-issue-jump-select" class="dag-issue-jump-select" title="Jump directly to any issue in the Dependency Map (or press [ and ] keys)" aria-label="Jump to Jira issue">${jumpOptionsHtml}</select>
-            <button class="dag-pan-btn" id="btn-dag-center-selected" title="Center map on selected issue (${escapeHtmlText(selectedNodeKey)})">🎯</button>
-            <button class="dag-pan-btn" id="btn-dag-pan-right" title="Scroll dependency map right">▶</button>
+            <button type="button" class="dag-pan-btn" id="btn-dag-center-selected" aria-label="Center dependency map on selected issue" title="Center map on selected issue (${escapeHtmlText(selectedNodeKey || 'None')})">🎯</button>
+            <button type="button" class="dag-pan-btn" id="btn-dag-pan-right" aria-label="Scroll dependency map right" title="Scroll dependency map right">▶</button>
           </div>
         </div>
       </div>
@@ -1008,6 +1019,17 @@ export function renderDagCanvas(props: DagCanvasProps): string {
       <div id="dag-node-hover-card" class="dag-hover-card"></div>
 
       <div class="dag-viewport" id="dag-viewport-container">
+        ${
+          graph.nodes.length === 0
+            ? `<div class="dag-empty-overlay">
+                 <div class="dag-empty-card">
+                   <strong>No issues in ${escapeHtmlText(graph.projectName)} yet</strong>
+                   <span>Populate sample linked Jira issues to explore cross-team dependency ripples, or create issues directly in Jira.</span>
+                   <button type="button" class="btn btn-primary" data-action="seed-empty-jira">+ Add Sample Issues</button>
+                 </div>
+               </div>`
+            : ''
+        }
         <svg width="${svgWidth}" height="${svgHeight}" viewBox="0 0 ${svgWidth} ${svgHeight}" class="dag-svg" id="pwm-dag-svg">
           <defs>
             <marker id="arrow-default" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">

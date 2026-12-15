@@ -79,8 +79,11 @@ export function renderTopAppBar(props: HeaderBarProps): string {
   const hasActiveIntervention =
     Boolean(hasAnyIntervention) || delayDays !== 0 || addDeveloper || decoupleBlockingEdges;
 
+  const hasIssues = graph.nodes.length > 0;
   const topBlocker = activeSim.topBottlenecks[0];
-  const topBlockerKey = topBlocker?.key ?? graph.nodes[0]?.key ?? 'N/A';
+  const topBlockerKey = hasIssues
+    ? topBlocker?.key ?? graph.nodes[0]?.key ?? 'N/A'
+    : 'N/A';
 
   const projectList: JiraProjectOption[] =
     availableProjects.length > 0
@@ -137,43 +140,43 @@ export function renderTopAppBar(props: HeaderBarProps): string {
               'Automatically loads issues, sub-tasks, and dependencies from your selected Jira project and runs 500 Monte Carlo simulations to forecast delivery dates and goal risks.',
               `Active Project: ${escapeHtmlText(graph.projectKey)} (${graph.nodes.length} nodes, ${graph.edges.length} links) | Latency: ${activeSim.executionTimeMs} ms`
             )}
-            ${
-              statusBanner
-                ? `<span class="header-status-inline" title="${escapeHtmlText(statusBanner)}">
-                     <span class="status-dot"></span>
-                     <span class="header-status-text">${escapeHtmlText(statusBanner)}</span>
-                   </span>`
-                : ''
-            }
           </div>
         </div>
       </div>
 
       <div class="header-actions">
-        <button class="btn btn-primary" id="btn-sync-jira" title="Refresh live issues and dependency links from Jira">
+        <button type="button" class="btn btn-primary" id="btn-sync-jira" title="Refresh live issues and dependency links from Jira">
           ↻ Sync Jira Project
         </button>
         ${
           graph.isSyntheticDemo || graph.nodes.length === 0
-            ? `<button class="btn" id="btn-create-jira-issues" title="Populate sample linked Jira issues into this project">
+            ? `<button type="button" class="btn" id="btn-create-jira-issues" title="Populate sample linked Jira issues into this project">
                  + Add Sample Issues
                </button>`
             : ''
         }
-        <button class="btn" id="btn-jump-bottleneck" title="Select the #1 critical path blocker issue">
-          🎯 Focus Blocker (${escapeHtmlText(topBlockerKey)})
+        <button type="button" class="btn" id="btn-jump-bottleneck" ${!hasIssues ? 'disabled aria-disabled="true"' : ''} title="${hasIssues ? 'Select the #1 critical path blocker issue' : 'No issues available in this project'}">
+          ${hasIssues ? `🎯 Focus Blocker (${escapeHtmlText(topBlockerKey)})` : '🎯 Focus Blocker'}
         </button>
         ${
           props.isCustomLayout
-            ? `<button class="btn" id="btn-reset-layout" title="Restore default panel positions">
+            ? `<button type="button" class="btn" id="btn-reset-layout" title="Restore default panel positions">
                  ⇄ Reset Layout
                </button>`
             : ''
         }
-        <button class="btn ${hasActiveIntervention ? 'btn-danger-outline' : ''}" id="btn-reset-sim" title="Reset What-If simulation back to baseline">
+        <button type="button" class="btn ${hasActiveIntervention ? 'btn-danger-outline' : ''}" id="btn-reset-sim" title="Reset What-If simulation back to baseline">
           Reset
         </button>
       </div>
+      ${
+        statusBanner
+          ? `<div class="header-status-row" role="status" aria-live="polite" title="${escapeHtmlText(statusBanner)}">
+               <span class="status-dot"></span>
+               <span class="header-status-text">${escapeHtmlText(statusBanner)}</span>
+             </div>`
+          : ''
+      }
     </header>
   `;
 }
@@ -185,9 +188,13 @@ export function renderTopAppBar(props: HeaderBarProps): string {
 export function renderLeftStatusRail(props: HeaderBarProps): string {
   const { graph, baselineSim, activeSim, intervention } = props;
 
+  const hasIssues = graph.nodes.length > 0;
   const p85Shift = intervention ? intervention.p85ShiftDays : 0;
   const topBlocker = activeSim.topBottlenecks[0];
-  const topBlockerKey = topBlocker?.key ?? graph.nodes[0]?.key ?? 'N/A';
+  const topBlockerKey = hasIssues
+    ? topBlocker?.key ?? graph.nodes[0]?.key ?? 'N/A'
+    : 'N/A';
+  const topBlockerDownstream = topBlocker?.downstreamCount ?? 0;
   const superCriticalCount = activeSim.superCriticalNodes?.length ?? 0;
   const evm = activeSim.earnedValue;
 
@@ -234,6 +241,18 @@ export function renderLeftStatusRail(props: HeaderBarProps): string {
         : 0.45;
   const gauge2Color =
     p85Shift > 0 ? '#F59E0B' : p85Shift < 0 ? '#10B981' : '#FBBF24';
+  const gauge2TextClass =
+    p85Shift < 0
+      ? 'text-emerald-light'
+      : p85Shift >= 3
+        ? 'text-coral-light'
+        : 'text-amber-light';
+  const gauge2Label =
+    p85Shift < 0
+      ? 'Schedule Gain'
+      : p85Shift > 0
+        ? 'Schedule Slip'
+        : 'Forecast Spread';
 
   const blockerCount = activeSim.criticalPathNodes.length;
   const blockerRatio = Math.min(
@@ -276,16 +295,16 @@ export function renderLeftStatusRail(props: HeaderBarProps): string {
           </div>
         </div>
 
-        <!-- Gauge 2: Schedule Slip / Spread -->
+        <!-- Gauge 2: Schedule Slip / Gain / Spread -->
         <div class="rail-gauge-card" title="Schedule shift relative to baseline Target Commit Date">
           <div class="rail-gauge-visual">
             ${renderArchGaugeSvg(slipRatio, gauge2Color)}
-            <div class="rail-gauge-value text-amber-light">
+            <div class="rail-gauge-value ${gauge2TextClass}">
               ${slipDisplay}
             </div>
           </div>
           <div class="rail-gauge-label">
-            <span>${p85Shift !== 0 ? 'Schedule Slip' : 'Forecast Spread'}</span>
+            <span>${gauge2Label}</span>
             ${renderInfoTooltip(
               'Schedule Slip & Safety Buffer Spread',
               'Shows net schedule shift from active What-If changes, or the team risk buffer between Likely Finish and Target Commit Date.',
@@ -300,13 +319,13 @@ export function renderLeftStatusRail(props: HeaderBarProps): string {
         <!-- Gauge 3: Blocker Float -->
         <div class="rail-gauge-card" title="Critical path blockers and negative float issues">
           <div class="rail-gauge-visual">
-            ${renderArchGaugeSvg(blockerRatio, '#F43F5E')}
-            <div class="rail-gauge-value text-coral-light">
-              ${blockerCount}
+            ${renderArchGaugeSvg(hasIssues ? blockerRatio : 0.08, hasIssues ? '#F43F5E' : '#475569')}
+            <div class="rail-gauge-value ${hasIssues ? 'text-coral-light' : 'text-amber-light'}">
+              ${hasIssues ? blockerCount : '—'}
             </div>
           </div>
           <div class="rail-gauge-label">
-            <span>Blocker Float (${escapeHtmlText(topBlockerKey)})</span>
+            <span>${hasIssues ? `Blocker Float (${escapeHtmlText(topBlockerKey)})` : 'Blocker Float'}</span>
             ${renderInfoTooltip(
               'Critical Path Blockers & Float',
               'Issues on the critical path with zero or negative total float that directly gate release completion.',
@@ -314,7 +333,11 @@ export function renderLeftStatusRail(props: HeaderBarProps): string {
             )}
           </div>
           <div class="rail-gauge-sub">
-            <strong>${escapeHtmlText(topBlockerKey)}</strong> gates <strong>${topBlocker?.downstreamCount ?? 1} issues</strong>
+            ${
+              hasIssues
+                ? `<strong>${escapeHtmlText(topBlockerKey)}</strong> gates <strong>${topBlockerDownstream} ${topBlockerDownstream === 1 ? 'issue' : 'issues'}</strong>`
+                : 'No blockers in project'
+            }
           </div>
         </div>
 
@@ -351,23 +374,26 @@ export function renderLeftStatusRail(props: HeaderBarProps): string {
           )}
         </div>
         <div class="rail-goals-tree">
-          ${activeSim.goalImpacts
-            .map((goal, idx) => {
-              const probPct = Math.round(goal.probabilityOfOnTime * 100);
-              const dotClass =
-                goal.status === 'Off Track'
-                  ? 'tree-dot-coral'
-                  : goal.status === 'At Risk'
-                    ? 'tree-dot-amber'
-                    : 'tree-dot-green';
-              const barColor =
-                goal.status === 'Off Track'
-                  ? '#F43F5E'
-                  : goal.status === 'At Risk'
-                    ? '#F59E0B'
-                    : '#10B981';
+          ${
+            !hasIssues
+              ? `<div class="rail-goals-empty">No Teamwork Graph Goals linked yet.</div>`
+              : activeSim.goalImpacts
+                  .map((goal) => {
+                    const probPct = Math.round(goal.probabilityOfOnTime * 100);
+                    const dotClass =
+                      goal.status === 'Off Track'
+                        ? 'tree-dot-coral'
+                        : goal.status === 'At Risk'
+                          ? 'tree-dot-amber'
+                          : 'tree-dot-green';
+                    const barColor =
+                      goal.status === 'Off Track'
+                        ? '#F43F5E'
+                        : goal.status === 'At Risk'
+                          ? '#F59E0B'
+                          : '#10B981';
 
-              return `
+                    return `
                 <div class="rail-goal-item" title="${escapeHtmlText(goal.goalName)} · Owner: ${escapeHtmlText(goal.ownerTeam)} | Target: ${formatFriendlyDate(goal.targetDate, true)} | Target Commit Date (85% safe): ${formatFriendlyDate(goal.p85CompletionDate, true)} (${probPct}% on time)">
                   <div class="rail-goal-top">
                     <span class="tree-dot ${dotClass}"></span>
@@ -384,8 +410,9 @@ export function renderLeftStatusRail(props: HeaderBarProps): string {
                   </svg>
                 </div>
               `;
-            })
-            .join('')}
+                  })
+                  .join('')
+          }
         </div>
       </div>
     </aside>

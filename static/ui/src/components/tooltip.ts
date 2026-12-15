@@ -9,6 +9,8 @@
  * 4. `getInitials(name)`: Extracts 2-letter avatar initials (e.g. `PP`, `MC`).
  */
 
+import { CausalNode, NodeSimulationStats } from '../../../../src/engine/types';
+
 export function escapeHtmlText(str: string | undefined | null): string {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -80,9 +82,9 @@ export function renderInfoTooltip(
   mathFormula?: string
 ): string {
   return `
-    <span class="info-tooltip-wrap" tabindex="0">
-      <span class="info-badge" aria-label="More info">?</span>
-      <span class="info-popover">
+    <span class="info-tooltip-wrap">
+      <button type="button" class="info-badge" aria-label="More info: ${escapeHtmlText(title)}" aria-expanded="false">?</button>
+      <span class="info-popover" role="tooltip">
         <strong class="info-popover-title">${escapeHtmlText(title)}</strong>
         <span class="info-popover-body">${escapeHtmlText(explanation)}</span>
         ${
@@ -93,6 +95,63 @@ export function renderInfoTooltip(
       </span>
     </span>
   `;
+}
+
+export function resolveSubtaskProgress(
+  node: CausalNode,
+  stat?: NodeSimulationStats,
+  temporalState?: 'Done' | 'In Progress' | 'At Risk / Blocked' | 'Scheduled'
+): { doneSub: number; totalSub: number; progPct: number } {
+  const totalSub =
+    node.subtaskTotalCount ??
+    Math.max(3, Math.min(8, Math.round(node.baseEstimateDays || 4)));
+
+  if (
+    temporalState === 'Done' ||
+    (!temporalState && node.status.toLowerCase() === 'done')
+  ) {
+    if (
+      typeof node.subtaskDoneCount === 'number' &&
+      typeof node.subtaskTotalCount === 'number' &&
+      node.subtaskTotalCount > 0
+    ) {
+      const doneSub = Math.min(totalSub, Math.max(0, node.subtaskDoneCount));
+      const progPct = Math.round((doneSub / totalSub) * 100);
+      return { doneSub, totalSub, progPct };
+    }
+    return { doneSub: totalSub, totalSub, progPct: 100 };
+  }
+
+  if (
+    typeof node.subtaskDoneCount === 'number' &&
+    typeof node.subtaskTotalCount === 'number' &&
+    node.subtaskTotalCount > 0
+  ) {
+    const doneSub = Math.min(totalSub, Math.max(0, node.subtaskDoneCount));
+    const progPct = Math.round((doneSub / totalSub) * 100);
+    return { doneSub, totalSub, progPct };
+  }
+
+  let rawPct =
+    node.subtaskProgressPct ??
+    stat?.completionStepPct ??
+    (temporalState === 'In Progress'
+      ? 50
+      : temporalState === 'At Risk / Blocked'
+        ? 40
+        : 0);
+  if (temporalState === 'In Progress' && rawPct === 0) rawPct = 50;
+  if (temporalState === 'At Risk / Blocked' && rawPct === 0) rawPct = 40;
+
+  const progPct = Math.max(0, Math.min(100, Math.round(rawPct)));
+  const doneSub =
+    progPct >= 100
+      ? totalSub
+      : progPct <= 0
+        ? 0
+        : Math.min(totalSub - 1, Math.max(1, Math.round((progPct / 100) * totalSub)));
+
+  return { doneSub, totalSub, progPct };
 }
 
 export type DraggablePanelId = 'left-rail' | 'dag' | 'scrubber' | 'scenario';

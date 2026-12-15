@@ -17,7 +17,11 @@ import {
   runMonteCarloSimulation,
   topologicalSort,
 } from '../index';
-import { getChronosSyntheticGraph, seedJiraProject } from '../../twg/syntheticSeeder';
+import {
+  getChronosSyntheticGraph,
+  seedJiraProject,
+  seedProjectChronosScenario,
+} from '../../twg/syntheticSeeder';
 import {
   fetchProjectCausalGraph,
   parseTeamworkGraphEdges,
@@ -28,14 +32,28 @@ import {
   simulateDelayImpact,
 } from '../../rovo/actions';
 import { mcpWebtriggerHandler } from '../../mcp/server';
+import { uiResolverHandler } from '../../index';
 import type { RawJiraIssue } from '../types';
-import { computeFinishOddsOnDay } from '../../../static/ui/src/components/TimelineScrubber';
+import {
+  computeFinishOddsOnDay,
+  evaluateNodeTemporalState,
+  renderTimelineScrubber,
+} from '../../../static/ui/src/components/TimelineScrubber';
+import {
+  renderLeftStatusRail,
+  renderTopAppBar,
+} from '../../../static/ui/src/components/HeaderBar';
+import {
+  computeNodeCoordinates,
+  renderDagCanvas,
+} from '../../../static/ui/src/components/DagCanvas';
 import {
   buildRovoMitigationPrompt,
   renderScenarioPanel,
 } from '../../../static/ui/src/components/ScenarioPanel';
 import {
   formatFriendlyDate,
+  resolveSubtaskProgress,
   sanitizeHexColor,
 } from '../../../static/ui/src/components/tooltip';
 
@@ -1198,7 +1216,7 @@ describe('Project World Model (PWM) — Causal DAG & Monte Carlo Simulator', () 
       `Expected a single unified .panel-card in What-If Scenario Simulator, found ${panelCardMatches.length}`
     );
     assert.ok(html.includes('<div class="scenario-inspector-section">'));
-    assert.ok(html.includes('<div class="tab-bar">'));
+    assert.ok(html.includes('<div class="tab-bar"'));
     assert.ok(html.includes('<div class="tab-body">'));
     assert.ok(html.includes('impact-bar-legend'));
     assert.ok(html.includes('Baseline'));
@@ -1786,5 +1804,659 @@ describe('Project World Model (PWM) — Causal DAG & Monte Carlo Simulator', () 
     assert.ok(skillText.includes('./scripts/verify.mjs'));
     const verifyScriptPath = path.resolve(__dirname, '../../../.agents/skills/self-verification/scripts/verify.mjs');
     assert.ok(fs.existsSync(verifyScriptPath), 'self-verification/scripts/verify.mjs must exist');
+  });
+
+  it('INT-01: invokes all Forge UI resolvers in uiResolverHandler (getGraphData, runWhatIfSimulation, loadDemoScenario, createRealJiraIssues, resetScenario, invokeRovoOrMcpAction)', async () => {
+    type ResolverReq = Parameters<typeof uiResolverHandler>[0];
+    const invokeResolver = async <T>(
+      functionKey: string,
+      payload: Record<string, unknown> = {}
+    ): Promise<T> => {
+      const req: ResolverReq = {
+        call: { functionKey, payload },
+        context: {
+          cloudId: 'test-cloud-1234',
+          extension: { project: { key: 'CHRON' } },
+        } as unknown as ResolverReq['context'],
+      };
+      return (await uiResolverHandler(req)) as T;
+    };
+
+    // 1. getGraphData & getInitialWorldModel
+    for (const fnKey of ['getGraphData', 'getInitialWorldModel']) {
+      const res = await invokeResolver<{
+        availableProjects: unknown[];
+        graph: { nodes: unknown[]; projectKey: string };
+        simulation: { iterations: number };
+        mcpTools: unknown[];
+      }>(fnKey, { projectKey: 'CHRON' });
+      assert.ok(Array.isArray(res.availableProjects) && res.availableProjects.length >= 1);
+      assert.equal(res.graph.nodes.length, 18);
+      assert.equal(res.simulation.iterations, 500);
+      assert.equal(res.mcpTools.length, 6);
+    }
+
+    // 2. runWhatIfSimulation & simulateIntervention (zero-shift vs active shift + mitigations)
+    const baselineCall = await invokeResolver<{
+      intervention: null | Record<string, unknown>;
+      simulation: { p85Days: number };
+    }>('runWhatIfSimulation', { projectKey: 'CHRON', targetNodeId: 'CHRON-104', deltaDays: 0 });
+    assert.equal(baselineCall.intervention, null);
+    assert.ok(baselineCall.simulation.p85Days > 0);
+
+    const activeCall = await invokeResolver<{
+      intervention: {
+        p50Days: number;
+        p85Days: number;
+        p95Days: number;
+        targetNodeKey: string;
+      };
+    }>('simulateIntervention', {
+      projectKey: 'CHRON',
+      targetNodeId: 'CHRON-104',
+      deltaDays: 8,
+      addDeveloper: true,
+      decoupleBlockingEdges: true,
+      trimScope: true,
+      nodeOverrides: { 'CHRON-105': { deltaDays: 3 } },
+      assigneeOverrides: { 'Marcus Chen': { assignee: 'Marcus Chen', unavailableDays: 2 } },
+    });
+    assert.equal(activeCall.intervention.targetNodeKey, 'CHRON-104');
+    assert.ok(
+      activeCall.intervention.p50Days <= activeCall.intervention.p85Days &&
+        activeCall.intervention.p85Days <= activeCall.intervention.p95Days
+    );
+
+    // 3. loadDemoScenario & seedDemoScenario
+    for (const fnKey of ['loadDemoScenario', 'seedDemoScenario']) {
+      const seedRes = await invokeResolver<{
+        seedReport: { mode: string };
+        graph: { nodes: unknown[] };
+        simulation: { iterations: number };
+      }>(fnKey, { projectKey: 'CHRON' });
+      assert.equal(seedRes.seedReport.mode, 'in-memory-snapshot');
+      assert.equal(seedRes.graph.nodes.length, 18);
+      assert.equal(seedRes.simulation.iterations, 500);
+    }
+
+    // 4. createRealJiraIssues validation & fallback
+    await assert.rejects(
+      () => invokeResolver('createRealJiraIssues', { projectKey: 'bad key!' }),
+      /Valid Jira projectKey is required/
+    );
+    const createdFallback = await invokeResolver<{
+      seedReport: { projectKey: string };
+      graph: { nodes: unknown[] };
+    }>('createRealJiraIssues', { projectKey: 'CHRON' });
+    assert.equal(createdFallback.seedReport.projectKey, 'CHRON');
+    assert.equal(createdFallback.graph.nodes.length, 18);
+
+    // 5. resetScenario
+    const resetRes = await invokeResolver<{
+      intervention: null;
+      simulation: { iterations: number };
+    }>('resetScenario', { projectKey: 'CHRON' });
+    assert.equal(resetRes.intervention, null);
+    assert.equal(resetRes.simulation.iterations, 500);
+
+    // 6. invokeRovoOrMcpAction
+    const simDispatch = await invokeResolver<{ action: string }>('invokeRovoOrMcpAction', {
+      actionKey: 'simulate-delay-impact',
+      projectKey: 'CHRON',
+      issueKey: 'CHRON-104',
+      delayDays: 5,
+    });
+    assert.equal(simDispatch.action, 'simulate-delay-impact');
+
+    const cpDispatch = await invokeResolver<{ action: string; top3Bottlenecks: unknown[] }>(
+      'invokeRovoOrMcpAction',
+      { actionKey: 'analyze-critical-path', projectKey: 'CHRON' }
+    );
+    assert.equal(cpDispatch.action, 'analyze-critical-path');
+    assert.equal(cpDispatch.top3Bottlenecks.length, 3);
+
+    const seedDispatch = await invokeResolver<{ action: string }>('invokeRovoOrMcpAction', {
+      actionKey: 'seed-demo-scenario',
+      projectKey: 'CHRON',
+    });
+    assert.equal(seedDispatch.action, 'seed-demo-scenario');
+
+    const unknownDispatch = await invokeResolver<{ error: string }>('invokeRovoOrMcpAction', {
+      actionKey: 'nonexistent-action',
+    });
+    assert.ok(unknownDispatch.error.includes('Unknown actionKey'));
+  });
+
+  it('INT-02: verifies full MCP protocol matrix (OPTIONS, CORS allowlist, initialize, all tool aliases, write guard, 413/400 errors)', async () => {
+    const prevAllowed = process.env.PWM_MCP_ALLOWED_ORIGINS;
+    try {
+      // OPTIONS preflight without allowlist -> 200 and no ACAO header
+      delete process.env.PWM_MCP_ALLOWED_ORIGINS;
+      const optNoOrigin = await mcpWebtriggerHandler({ method: 'OPTIONS' });
+      assert.equal(optNoOrigin.statusCode, 200);
+      assert.equal(optNoOrigin.headers['Access-Control-Allow-Origin'], undefined);
+
+      // Strict CORS allowlist strips '*' and only echoes matching origin
+      process.env.PWM_MCP_ALLOWED_ORIGINS = 'https://allowed.example.com,*';
+      const allowedRes = await mcpWebtriggerHandler({
+        method: 'OPTIONS',
+        headers: { Origin: 'https://allowed.example.com' },
+      });
+      assert.deepEqual(allowedRes.headers['Access-Control-Allow-Origin'], [
+        'https://allowed.example.com',
+      ]);
+      assert.deepEqual(allowedRes.headers['Vary'], ['Origin']);
+
+      const evilRes = await mcpWebtriggerHandler({
+        method: 'OPTIONS',
+        headers: { Origin: 'https://evil.example.com' },
+      });
+      assert.equal(evilRes.headers['Access-Control-Allow-Origin'], undefined);
+
+      // initialize handshake
+      const initRes = await mcpWebtriggerHandler({
+        method: 'POST',
+        body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'initialize' }),
+      });
+      assert.equal(initRes.statusCode, 200);
+      const initBody = JSON.parse(initRes.body);
+      assert.equal(initBody.result.protocolVersion, '2024-11-05');
+      assert.equal(initBody.result.serverInfo.name, 'rovo-world-model-mcp');
+
+      // Critical path aliases
+      for (const toolName of [
+        'pwm_get_critical_path',
+        'pwm_analyze_critical_path',
+        'analyze-critical-path',
+      ]) {
+        const res = await mcpWebtriggerHandler({
+          method: 'POST',
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 11,
+            method: 'tools/call',
+            params: { name: toolName, arguments: { projectKey: 'CHRON' } },
+          }),
+        });
+        assert.equal(res.statusCode, 200);
+        const body = JSON.parse(res.body);
+        assert.equal(body.result.structuredContent.action, 'analyze-critical-path');
+        assert.equal(body.result.structuredContent.top3Bottlenecks.length, 3);
+      }
+
+      // Simulate delay aliases
+      for (const toolName of ['pwm_simulate_delay_impact', 'simulate-delay-impact']) {
+        const res = await mcpWebtriggerHandler({
+          method: 'POST',
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 12,
+            method: 'tools/call',
+            params: {
+              name: toolName,
+              arguments: { projectKey: 'CHRON', issueKey: 'CHRON-104', delayDays: 4 },
+            },
+          }),
+        });
+        assert.equal(res.statusCode, 200);
+        assert.equal(
+          JSON.parse(res.body).result.structuredContent.action,
+          'simulate-delay-impact'
+        );
+      }
+
+      // pwm_get_causal_graph
+      const graphRes = await mcpWebtriggerHandler({
+        method: 'POST',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 13,
+          method: 'tools/call',
+          params: { name: 'pwm_get_causal_graph', arguments: { projectKey: 'CHRON' } },
+        }),
+      });
+      assert.equal(graphRes.statusCode, 200);
+      const graphData = JSON.parse(graphRes.body).result.structuredContent;
+      assert.equal(graphData.nodes.length, 18);
+      assert.ok(graphData.edges.length > 0);
+      assert.equal(graphData.goals.length, 2);
+
+      // pwm_seed_demo_scenario without X-PWM-Confirm-Write header downgrades populateJiraIssues
+      const safeSeedRes = await mcpWebtriggerHandler({
+        method: 'POST',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 14,
+          method: 'tools/call',
+          params: {
+            name: 'pwm_seed_demo_scenario',
+            arguments: { projectKey: 'CHRON', populateJiraIssues: true },
+          },
+        }),
+      });
+      assert.equal(safeSeedRes.statusCode, 200);
+      const safeSeedBody = JSON.parse(safeSeedRes.body).result.structuredContent;
+      assert.equal(safeSeedBody.mode, 'in-memory-snapshot');
+      assert.equal(safeSeedBody.createdIssuesCount, 0);
+
+      // With X-PWM-Confirm-Write: true and invalid projectKey -> 400 -32602
+      const invalidSeedRes = await mcpWebtriggerHandler({
+        method: 'POST',
+        headers: { 'X-PWM-Confirm-Write': 'true' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 15,
+          method: 'tools/call',
+          params: {
+            name: 'seed-demo-scenario',
+            arguments: { projectKey: 'bad-key!', populateJiraIssues: true },
+          },
+        }),
+      });
+      assert.equal(invalidSeedRes.statusCode, 400);
+      assert.equal(JSON.parse(invalidSeedRes.body).error.code, -32602);
+
+      // Unknown tool -> 400 -32601
+      const unknownToolRes = await mcpWebtriggerHandler({
+        method: 'POST',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 16,
+          method: 'tools/call',
+          params: { name: 'pwm_does_not_exist', arguments: {} },
+        }),
+      });
+      assert.equal(unknownToolRes.statusCode, 400);
+      assert.equal(JSON.parse(unknownToolRes.body).error.code, -32601);
+
+      // Oversized payload > 65,536 bytes -> 413
+      const tooBigRes = await mcpWebtriggerHandler({
+        method: 'POST',
+        body: 'a'.repeat(65_537),
+      });
+      assert.equal(tooBigRes.statusCode, 413);
+      assert.equal(JSON.parse(tooBigRes.body).error.code, -32600);
+
+      // Non-object JSON -> 400 -32600
+      const arrayBodyRes = await mcpWebtriggerHandler({
+        method: 'POST',
+        body: '[1,2,3]',
+      });
+      assert.equal(arrayBodyRes.statusCode, 400);
+      assert.equal(JSON.parse(arrayBodyRes.body).error.code, -32600);
+    } finally {
+      if (prevAllowed === undefined) delete process.env.PWM_MCP_ALLOWED_ORIGINS;
+      else process.env.PWM_MCP_ALLOWED_ORIGINS = prevAllowed;
+    }
+  });
+
+  it('INT-03: validates Rovo action mitigation markdown, bottleneck ripple sorting, and seeder projectKey validation', async () => {
+    await assert.rejects(
+      () => seedProjectChronosScenario({ projectKey: 'invalid key!', populateJiraIssues: true }),
+      /Invalid Jira project key/
+    );
+
+    const mitRes = await simulateDelayImpact({
+      projectKey: 'CHRON',
+      issueKey: 'CHRON-104',
+      delayDays: -5,
+      addDeveloper: true,
+      decoupleBlockingEdges: true,
+      trimScope: true,
+      assigneeName: 'Elena Vance',
+      personMitigation: 'pair',
+    });
+    assert.equal(mitRes.delayDays, -5);
+    assert.ok(mitRes.summaryMarkdown.includes('+1 Developer'));
+    assert.ok(mitRes.summaryMarkdown.includes('Decouple Blocking Edges'));
+    assert.ok(mitRes.summaryMarkdown.includes('Trim Scope (MVP)'));
+    assert.ok(mitRes.summaryMarkdown.includes('People [Elena Vance]'));
+
+    const cpRes = await analyzeCriticalPath({ projectKey: 'CHRON' });
+    assert.equal(cpRes.top3Bottlenecks.length, 3);
+    assert.ok(
+      cpRes.top3Bottlenecks[0].downstreamRippleWeight >=
+        cpRes.top3Bottlenecks[1].downstreamRippleWeight &&
+        cpRes.top3Bottlenecks[1].downstreamRippleWeight >=
+          cpRes.top3Bottlenecks[2].downstreamRippleWeight
+    );
+    assert.ok(cpRes.summaryMarkdown.includes('CPI'));
+    assert.ok(cpRes.summaryMarkdown.includes('SPI'));
+    assert.ok(cpRes.summaryMarkdown.includes('Team Risk Buffer'));
+    assert.ok(cpRes.summaryMarkdown.includes('Executive Contingency'));
+  });
+
+  it('INT-04: verifies Custom UI SSR rendering across empty projects, 4-shape DAG taxonomy, all 4 tabs, person mode, and scrubber epochs', () => {
+    // 1. Empty 0-issue project rendering across all 4 UI components
+    const emptyGraph = buildDAGFromJiraIssues('EMPTY', []);
+    const emptySim = runMonteCarloSimulation(emptyGraph, { iterations: 100 });
+
+    const emptyHeader = renderTopAppBar({
+      availableProjects: [{ id: 'EMPTY', key: 'EMPTY', name: 'Empty Project' }],
+      graph: emptyGraph,
+      baselineSim: emptySim,
+      activeSim: emptySim,
+      intervention: null,
+      selectedNodeKey: '',
+      delayDays: 0,
+      addDeveloper: false,
+      decoupleBlockingEdges: false,
+      statusBanner: null,
+    });
+    assert.ok(emptyHeader.includes('0 ISSUES'));
+    assert.ok(emptyHeader.includes('btn-create-jira-issues'));
+
+    const emptyRail = renderLeftStatusRail({
+      availableProjects: [],
+      graph: emptyGraph,
+      baselineSim: emptySim,
+      activeSim: emptySim,
+      intervention: null,
+      selectedNodeKey: '',
+      delayDays: 0,
+      addDeveloper: false,
+      decoupleBlockingEdges: false,
+      statusBanner: null,
+    });
+    assert.ok(emptyRail.includes('On-Time Probability'));
+
+    const emptyDag = renderDagCanvas({
+      graph: emptyGraph,
+      activeSim: emptySim,
+      selectedNodeKey: '',
+      delayDays: 0,
+      addDeveloper: false,
+      decoupleBlockingEdges: false,
+      trimScope: false,
+      scrubberDayOffset: 0,
+    });
+    assert.ok(emptyDag.includes('No Team Assigned'));
+
+    const emptyScrubber = renderTimelineScrubber({
+      graph: emptyGraph,
+      activeSim: emptySim,
+      selectedEpochIndex: 2,
+      scrubberDayOffset: 0,
+      hasActiveIntervention: false,
+    });
+    assert.ok(emptyScrubber.includes('0 DONE'));
+
+    const emptyScenario = renderScenarioPanel({
+      graph: emptyGraph,
+      baselineSim: emptySim,
+      activeSim: emptySim,
+      intervention: null,
+      selectedNodeKey: '',
+      delayDays: 0,
+      addDeveloper: false,
+      decoupleBlockingEdges: false,
+      trimScope: false,
+      simulatorMode: 'issue',
+      pinnedNodeOverrides: {},
+      selectedAssignee: 'Unassigned',
+      assigneeOverrides: {},
+      activeRightTab: 'cascade',
+      copiedPromptNotice: false,
+    });
+    assert.ok(emptyScenario.includes('NO ISSUES'));
+
+    // 2. Chronos 4-shape DAG & single-team coordinate check
+    const chron = getChronosSyntheticGraph('CHRON');
+    const chronSim = runMonteCarloSimulation(chron, { iterations: 150 });
+    const chronDag = renderDagCanvas({
+      graph: chron,
+      activeSim: chronSim,
+      selectedNodeKey: 'CHRON-104',
+      delayDays: 5,
+      addDeveloper: false,
+      decoupleBlockingEdges: false,
+      trimScope: false,
+      scrubberDayOffset: 0,
+    });
+    assert.ok(chronDag.includes('Gate: CHRON-101'));
+    assert.ok(chronDag.includes('Core Engine'));
+    assert.ok(chronDag.includes('Cloud Infra'));
+    assert.ok(chronDag.includes('Client UI'));
+    assert.ok(chronDag.includes('Zero-Downtime Mig'));
+
+    const noTeamGraph = buildDAGFromJiraIssues('SOLO', [
+      { id: '1', key: 'SOLO-1', fields: { summary: 'A', status: { name: 'To Do' } } },
+      { id: '2', key: 'SOLO-2', fields: { summary: 'B', status: { name: 'In Progress' } } },
+    ]);
+    const soloCoords = computeNodeCoordinates(noTeamGraph);
+    assert.equal(soloCoords.activeTeams.length, 1);
+    assert.equal(soloCoords.activeTeams[0].name, 'No Team Assigned');
+
+    // 3. All 4 inspector tabs + Person mode in ScenarioPanel
+    const iv = runIntervention(chron, 'CHRON-104', 6, { iterations: 150 });
+    for (const tab of ['cascade', 'bottlenecks', 'governance', 'rovo-mcp'] as const) {
+      const panelHtml = renderScenarioPanel({
+        graph: chron,
+        baselineSim: chronSim,
+        activeSim: iv,
+        intervention: iv,
+        selectedNodeKey: 'CHRON-104',
+        delayDays: 6,
+        addDeveloper: false,
+        decoupleBlockingEdges: false,
+        trimScope: false,
+        simulatorMode: 'issue',
+        pinnedNodeOverrides: {},
+        selectedAssignee: 'Marcus Chen',
+        assigneeOverrides: {},
+        activeRightTab: tab,
+        copiedPromptNotice: false,
+      });
+      assert.ok(panelHtml.includes('Projected Release Impact'));
+      if (tab === 'cascade') assert.ok(panelHtml.includes('CHRON-109'));
+      if (tab === 'bottlenecks') assert.ok(panelHtml.includes('GATES'));
+      if (tab === 'governance') assert.ok(panelHtml.includes('Engineering Earned Value'));
+      if (tab === 'rovo-mcp') assert.ok(panelHtml.includes('Recommended Action Plan'));
+    }
+
+    const personPanelHtml = renderScenarioPanel({
+      graph: chron,
+      baselineSim: chronSim,
+      activeSim: iv,
+      intervention: iv,
+      selectedNodeKey: 'CHRON-104',
+      delayDays: 0,
+      addDeveloper: false,
+      decoupleBlockingEdges: false,
+      trimScope: false,
+      simulatorMode: 'person',
+      pinnedNodeOverrides: {},
+      selectedAssignee: 'Marcus Chen',
+      assigneeOverrides: {
+        'Marcus Chen': { assignee: 'Marcus Chen', unavailableDays: 5, reassignBottleneck: true },
+      },
+      activeRightTab: 'cascade',
+      copiedPromptNotice: false,
+    });
+    assert.ok(personPanelHtml.includes('person-pto-slider-input'));
+    assert.ok(personPanelHtml.includes('btn-person-reassign'));
+    assert.ok(personPanelHtml.includes('btn-person-serialize'));
+    assert.ok(personPanelHtml.includes('btn-person-pair'));
+    assert.ok(personPanelHtml.includes('PERSON SCENARIO'));
+
+    // 4. Temporal state transitions across past, present, future
+    const doneNode = chron.nodes.find((n) => n.key === 'CHRON-101')!; // completedDaysAgo = 18
+    const futureNode = chron.nodes.find((n) => n.key === 'CHRON-118')!;
+    assert.equal(
+      evaluateNodeTemporalState(doneNode, chronSim.nodeStats['CHRON-101'], -29, false),
+      'Scheduled'
+    );
+    assert.equal(
+      evaluateNodeTemporalState(doneNode, chronSim.nodeStats['CHRON-101'], -22, false),
+      'In Progress'
+    );
+    assert.equal(
+      evaluateNodeTemporalState(doneNode, chronSim.nodeStats['CHRON-101'], -10, false),
+      'Done'
+    );
+    assert.equal(
+      evaluateNodeTemporalState(futureNode, chronSim.nodeStats['CHRON-118'], 0, false),
+      'Scheduled'
+    );
+    assert.equal(
+      evaluateNodeTemporalState(
+        futureNode,
+        chronSim.nodeStats['CHRON-118'],
+        Math.ceil(chronSim.p95Days) + 2,
+        false
+      ),
+      'Done'
+    );
+  });
+
+  it('UIUX-01: enforces consistent subtask progress, diamond pill labels, non-negative rework hours, empty-state guardrails, and WCAG ARIA/contrast contracts', () => {
+    const chron = getChronosSyntheticGraph('CHRON');
+    const chronSim = runMonteCarloSimulation(chron, { iterations: 150 });
+    const doneNode = chron.nodes.find((n) => n.key === 'CHRON-101')!;
+    const progDone = resolveSubtaskProgress(doneNode, chronSim.nodeStats['CHRON-101']);
+    assert.equal(progDone.progPct, 100);
+    assert.equal(progDone.doneSub, progDone.totalSub);
+
+    const zeroNode = chron.nodes.find((n) => n.key === 'CHRON-115')!;
+    const progZero = resolveSubtaskProgress(zeroNode, chronSim.nodeStats['CHRON-115']);
+    assert.equal(progZero.progPct, 0);
+    assert.equal(progZero.doneSub, 0);
+
+    // DagCanvas: WCAG attributes, diamond key pill, #FFFFFF hex text, no 18% fake arc on 0% node
+    const dagHtml = renderDagCanvas({
+      graph: chron,
+      activeSim: chronSim,
+      selectedNodeKey: 'CHRON-101',
+      delayDays: 0,
+      addDeveloper: false,
+      decoupleBlockingEdges: false,
+      trimScope: false,
+      scrubberDayOffset: 0,
+    });
+    assert.ok(dagHtml.includes('tabindex="0"'));
+    assert.ok(dagHtml.includes('role="button"'));
+    assert.ok(dagHtml.includes('◆ CHRON-101'));
+    assert.equal(dagHtml.includes('#FFE4E6" font-size="9.2"'), false);
+
+    // Empty graph UI guardrails
+    const emptyGraph = buildDAGFromJiraIssues('EMPTY', []);
+    const emptySim = runMonteCarloSimulation(emptyGraph, { iterations: 100 });
+    const emptyHeader = renderTopAppBar({
+      availableProjects: [],
+      graph: emptyGraph,
+      baselineSim: emptySim,
+      activeSim: emptySim,
+      intervention: null,
+      selectedNodeKey: '',
+      delayDays: 0,
+      addDeveloper: false,
+      decoupleBlockingEdges: false,
+      statusBanner: null,
+    });
+    assert.ok(emptyHeader.includes('id="btn-jump-bottleneck" disabled aria-disabled="true"'));
+
+    const emptyRail = renderLeftStatusRail({
+      availableProjects: [],
+      graph: emptyGraph,
+      baselineSim: emptySim,
+      activeSim: emptySim,
+      intervention: null,
+      selectedNodeKey: '',
+      delayDays: 0,
+      addDeveloper: false,
+      decoupleBlockingEdges: false,
+      statusBanner: null,
+    });
+    assert.ok(emptyRail.includes('No blockers in project'));
+    assert.ok(emptyRail.includes('No Teamwork Graph Goals linked yet.'));
+
+    const emptyDag = renderDagCanvas({
+      graph: emptyGraph,
+      activeSim: emptySim,
+      selectedNodeKey: '',
+      delayDays: 0,
+      addDeveloper: false,
+      decoupleBlockingEdges: false,
+      trimScope: false,
+      scrubberDayOffset: 0,
+    });
+    assert.ok(emptyDag.includes('dag-empty-overlay'));
+
+    // Schedule Gain (negative shift) green styling in Left Rail
+    const fasterIv = runIntervention(chron, 'CHRON-104', -5, {
+      iterations: 150,
+      addDeveloper: true,
+      trimScope: true,
+    });
+    const fasterRail = renderLeftStatusRail({
+      availableProjects: [],
+      graph: chron,
+      baselineSim: chronSim,
+      activeSim: fasterIv,
+      intervention: fasterIv,
+      selectedNodeKey: 'CHRON-104',
+      delayDays: -5,
+      addDeveloper: true,
+      decoupleBlockingEdges: false,
+      statusBanner: null,
+    });
+    assert.ok(fasterRail.includes('Schedule Gain'));
+    assert.ok(fasterRail.includes('rail-gauge-value text-emerald-light'));
+
+    // ScenarioPanel: non-negative rework, ARIA tabs/sliders, disabled 0d Pin, aligned stack count
+    const basePanel = renderScenarioPanel({
+      graph: chron,
+      baselineSim: chronSim,
+      activeSim: chronSim,
+      intervention: null,
+      selectedNodeKey: 'CHRON-101',
+      delayDays: 0,
+      addDeveloper: false,
+      decoupleBlockingEdges: false,
+      trimScope: false,
+      simulatorMode: 'issue',
+      pinnedNodeOverrides: {},
+      selectedAssignee: 'Marcus Chen',
+      assigneeOverrides: {},
+      activeRightTab: 'rovo-mcp',
+      copiedPromptNotice: false,
+    });
+    assert.ok(basePanel.includes('4/4 Done (100%)'));
+    assert.ok(basePanel.includes('role="tab"'));
+    assert.ok(basePanel.includes('aria-selected="true"'));
+    assert.ok(basePanel.includes('aria-label="Schedule change in days"'));
+    assert.ok(basePanel.includes('id="btn-pin-current-issue"\n                   disabled aria-disabled="true"'));
+    assert.equal(basePanel.includes('Rework Risk: <strong class="text-warning">≈ -'), false);
+
+    const stackedPanel = renderScenarioPanel({
+      graph: chron,
+      baselineSim: chronSim,
+      activeSim: fasterIv,
+      intervention: fasterIv,
+      selectedNodeKey: 'CHRON-105',
+      delayDays: 4,
+      addDeveloper: false,
+      decoupleBlockingEdges: false,
+      trimScope: false,
+      simulatorMode: 'issue',
+      pinnedNodeOverrides: { 'CHRON-104': { deltaDays: -5 } },
+      selectedAssignee: 'Marcus Chen',
+      assigneeOverrides: {},
+      activeRightTab: 'cascade',
+      copiedPromptNotice: true,
+    });
+    assert.ok(stackedPanel.includes('Active Scenario Stack (2)'));
+    assert.ok(stackedPanel.includes('rovo-copy-inline-note'));
+
+    // TimelineScrubber: ARIA label & dynamic iterations count
+    const scrubberHtml = renderTimelineScrubber({
+      graph: chron,
+      activeSim: chronSim,
+      selectedEpochIndex: 2,
+      scrubberDayOffset: 0,
+      hasActiveIntervention: false,
+    });
+    assert.ok(scrubberHtml.includes('aria-label="Timeline sprint forecast offset"'));
+    assert.ok(scrubberHtml.includes(`${chronSim.iterations} simulations`));
   });
 });

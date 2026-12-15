@@ -335,6 +335,8 @@ export function renderTimelineScrubber(props: TimelineScrubberProps): string {
             value="${scrubberDayOffset}"
             class="tm-slider"
             id="time-machine-range"
+            aria-label="Timeline sprint forecast offset"
+            aria-valuetext="${escapeHtmlText(`${formatFriendlyDate(scrubbedDate, true)} (${relativeOffsetLabel})`)}"
             title="Drag to scrub across past sprints and future completion dates"
           />
           <span class="tm-slider-bound">Buffer (${formatFriendlyDate(activeSim.p95Date)})</span>
@@ -375,7 +377,7 @@ export function renderTimelineScrubber(props: TimelineScrubberProps): string {
                 <span class="reserve-dot dot-blue"></span>
                 <strong>Core Work Estimate (${Math.round(baseTargetDays)}d)</strong>
               </div>
-              <span class="buffer-pill-desc">Likely Finish (${formatFriendlyDate(activeSim.p50Date)})</span>
+              <span class="buffer-pill-desc">Likely Finish · ${formatFriendlyDate(activeSim.p50Date)}</span>
             </div>
 
             <div class="buffer-pill-item" title="${escapeHtmlText(pmBufferTooltip)}">
@@ -383,7 +385,7 @@ export function renderTimelineScrubber(props: TimelineScrubberProps): string {
                 <span class="reserve-dot dot-amber"></span>
                 <strong>Team Risk Buffer (+${Math.round(pmBufferDays)}d)</strong>
               </div>
-              <span class="buffer-pill-desc">Target Commit (${formatFriendlyDate(activeSim.p85Date)})</span>
+              <span class="buffer-pill-desc">Target Commit · ${formatFriendlyDate(activeSim.p85Date)}</span>
             </div>
 
             <div class="buffer-pill-item" title="${escapeHtmlText(execReserveTooltip)}">
@@ -391,7 +393,7 @@ export function renderTimelineScrubber(props: TimelineScrubberProps): string {
                 <span class="reserve-dot dot-purple"></span>
                 <strong>Executive Contingency (+${Math.round(execReserveDays)}d)</strong>
               </div>
-              <span class="buffer-pill-desc">Safe Buffer (${formatFriendlyDate(activeSim.cvar95Date)})</span>
+              <span class="buffer-pill-desc">Safe Buffer · ${formatFriendlyDate(activeSim.cvar95Date)}</span>
             </div>
           </div>
         </div>
@@ -403,7 +405,7 @@ export function renderTimelineScrubber(props: TimelineScrubberProps): string {
               <span>Delivery Confidence Distribution</span>
               ${renderInfoTooltip(
                 'What is Delivery Confidence Distribution?',
-                'Shows when your project is most likely to finish across 500 Monte Carlo simulations. • Bar Height (Window Likelihood): The % of the 500 simulated runs that finished during that specific date window (taller bars = most likely finish dates). • Cumulative Confidence: The total probability of finishing ON OR BEFORE that date (e.g., Target Commit Date on ' +
+                `Shows when your project is most likely to finish across ${activeSim.iterations} Monte Carlo simulations. • Bar Height (Window Likelihood): The % of the ${activeSim.iterations} simulated runs that finished during that specific date window (taller bars = most likely finish dates). • Cumulative Confidence: The total probability of finishing ON OR BEFORE that date (e.g., Target Commit Date on ` +
                   formatFriendlyDate(activeSim.p85Date) +
                   ' has 85% confidence).',
                 `Likely Finish (50% odds): ${formatFriendlyDate(activeSim.p50Date)} | Target Commit Date (85% safe): ${formatFriendlyDate(activeSim.p85Date)} | Safe Buffer Date (95% cutoff): ${formatFriendlyDate(activeSim.p95Date)}`
@@ -413,7 +415,7 @@ export function renderTimelineScrubber(props: TimelineScrubberProps): string {
           </div>
 
           <div class="cone-box-subtitle">
-            Bar height = % of 500 simulations finishing in each date window · Hover bars for cumulative on-time confidence
+            Bar height = % of ${activeSim.iterations} simulations finishing in each date window · Hover bars for cumulative on-time confidence
           </div>
 
           <svg viewBox="0 0 ${chartW} ${chartH}" width="100%" height="${chartH}" class="cone-svg-chart">
