@@ -2,6 +2,7 @@
 
 **Codegeist 2026 Hackathon Submission ("Build with context. Ship with confidence")**
 
+- **Demo Video (1:58):** [Watch on YouTube (1080p)](https://youtu.be/l4jDkD1Mqls)
 - **Primary Category:** Apps for Software Teams
 - **Bonus Categories Targeted:**
   1. **Best Agents — Rovo / Assignable Agents** (`rovo:agent` with custom SVG icon, 2 reusable `rovo:skill` playbooks, and 3 `action` tools)
